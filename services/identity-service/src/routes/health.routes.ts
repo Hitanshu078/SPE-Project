@@ -1,4 +1,7 @@
+import { ErrorCode } from '@yoursarthi/contracts';
 import { Router } from 'express';
+import { AppError } from '../utils/errors.js';
+import { sendSuccess } from '../utils/http.js';
 import type { Logger } from '../utils/logger.js';
 
 export interface HealthDependencies {
@@ -21,43 +24,31 @@ export function createHealthRouter(deps: HealthDependencies): Router {
   const router = Router();
 
   router.get('/live', (_req, res) => {
-    res.status(200).json({
-      success: true,
-      data: { status: 'ok', uptimeSeconds: Math.floor(process.uptime()) },
-      message: 'Service is alive',
-    });
+    sendSuccess(
+      res,
+      200,
+      { status: 'ok', uptimeSeconds: Math.floor(process.uptime()) },
+      'Service is alive',
+    );
   });
 
   router.get('/ready', async (_req, res) => {
     if (deps.isShuttingDown()) {
-      res.status(503).json({
-        success: false,
-        error: { code: 'SHUTTING_DOWN', message: 'Service is shutting down' },
-      });
-      return;
+      throw new AppError(503, ErrorCode.SHUTTING_DOWN, 'Service is shutting down');
     }
 
     try {
       await deps.checkDatabase();
     } catch (error) {
-      // Log the cause for operators; never send internal error details to clients.
+      // Health requests are excluded from request logging, so record the cause here.
       deps.logger.warn({ err: error }, 'readiness check failed: database unavailable');
-      res.status(503).json({
-        success: false,
-        error: {
-          code: 'SERVICE_NOT_READY',
-          message: 'Service is not ready',
-          details: { database: 'down' },
-        },
+      throw new AppError(503, ErrorCode.SERVICE_NOT_READY, 'Service is not ready', {
+        details: { database: 'down' },
+        cause: error,
       });
-      return;
     }
 
-    res.status(200).json({
-      success: true,
-      data: { status: 'ready', checks: { database: 'up' } },
-      message: 'Service is ready',
-    });
+    sendSuccess(res, 200, { status: 'ready', checks: { database: 'up' } }, 'Service is ready');
   });
 
   return router;

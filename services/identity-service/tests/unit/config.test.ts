@@ -83,6 +83,25 @@ describe('parseConfig', () => {
     expect(() => parseConfig(validEnv({ DATABASE_POOL_MAX: '0' }))).toThrow(ConfigError);
   });
 
+  it('defaults TRUST_PROXY to false and rate limiting to 20 requests per 15 minutes', () => {
+    const config = parseConfig(validEnv());
+    expect(config.trustProxy).toBe(false);
+    expect(config.rateLimit).toEqual({ windowSeconds: 900, authMax: 20 });
+  });
+
+  it.each<[string, false | number]>([
+    ['false', false],
+    ['0', false],
+    ['1', 1],
+    ['2', 2],
+  ])('parses TRUST_PROXY=%j', (value, expected) => {
+    expect(parseConfig(validEnv({ TRUST_PROXY: value })).trustProxy).toBe(expected);
+  });
+
+  it.each(['true', '11', '-1', 'loopback', '1.5'])('rejects TRUST_PROXY=%j', (value) => {
+    expect(() => parseConfig(validEnv({ TRUST_PROXY: value }))).toThrow(/TRUST_PROXY/);
+  });
+
   it('explains an unencoded "@" in the database password', () => {
     expect(() =>
       parseConfig(validEnv({ DATABASE_URL: 'postgres://user:p@ss@localhost:5432/db' })),

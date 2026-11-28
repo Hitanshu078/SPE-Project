@@ -1,0 +1,25 @@
+{
+  "name": "@yoursarthi/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-service API contracts for YourSarthi: response envelope and error codes (types and constants only)",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@yoursarthi/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3"
+  }
+}

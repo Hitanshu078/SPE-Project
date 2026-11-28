@@ -73,6 +73,21 @@ const corsOrigins = nonEmpty.transform((value, ctx) => {
   return origins;
 });
 
+const trustProxy = z
+  .string()
+  .trim()
+  .default('false')
+  .transform((value, ctx): false | number => {
+    if (value === 'false' || value === '0') return false;
+    const hops = Number(value);
+    if (/^\d+$/.test(value) && hops >= 1 && hops <= 10) return hops;
+    ctx.addIssue({
+      code: 'custom',
+      message: `invalid value "${value}" (use "false" or the number of proxy hops, 1-10)`,
+    });
+    return z.NEVER;
+  });
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -91,6 +106,13 @@ const envSchema = z
     JWT_KEY_ID: nonEmpty,
 
     CORS_ORIGIN: corsOrigins,
+
+    // Number of reverse proxies (e.g. the ingress) in front of the service, so req.ip is the real
+    // client address. "false" means none. "true" is refused: it would trust any X-Forwarded-For
+    // header, letting a client spoof its IP and bypass rate limiting.
+    TRUST_PROXY: trustProxy,
+    RATE_LIMIT_WINDOW: duration('15m'),
+    RATE_LIMIT_AUTH_MAX: z.coerce.number().int().min(1).max(10_000).default(20),
   })
   .refine((env) => env.JWT_ACCESS_TOKEN_TTL < env.JWT_REFRESH_TOKEN_TTL, {
     error: 'must be shorter than JWT_REFRESH_TOKEN_TTL',
@@ -119,6 +141,13 @@ export interface AppConfig {
     keyId: string;
   };
   corsOrigins: string[];
+  /** Value for Express's "trust proxy" setting. */
+  trustProxy: false | number;
+  rateLimit: {
+    windowSeconds: number;
+    /** Max requests per client IP per window on credential endpoints (login, register). */
+    authMax: number;
+  };
 }
 
 export class ConfigError extends Error {
@@ -155,5 +184,10 @@ export function parseConfig(env: Record<string, string | undefined>): AppConfig 
       keyId: e.JWT_KEY_ID,
     },
     corsOrigins: e.CORS_ORIGIN,
+    trustProxy: e.TRUST_PROXY,
+    rateLimit: {
+      windowSeconds: e.RATE_LIMIT_WINDOW,
+      authMax: e.RATE_LIMIT_AUTH_MAX,
+    },
   };
 }

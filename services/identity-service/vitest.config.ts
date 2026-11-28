@@ -10,6 +10,9 @@ if (!process.env.TEST_DATABASE_URL && existsSync('.env')) {
 }
 
 export default defineConfig({
+  // Resolve workspace packages (e.g. @yoursarthi/contracts) to their TypeScript source, so tests
+  // never depend on a stale build. Mirrors `customConditions` in tsconfig.json and tsx --conditions.
+  ssr: { resolve: { conditions: ['@yoursarthi/source'] } },
   test: {
     environment: 'node',
     restoreMocks: true,

@@ -1,7 +1,12 @@
+import cors from 'cors';
 import express, { type Express } from 'express';
+import helmet from 'helmet';
 import type { AppConfig } from './config/env.js';
 import { pingDatabase, type Pool } from './db/pool.js';
+import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
+import { createRequestLogger, REQUEST_ID_HEADER } from './middleware/request-logger.js';
 import { createHealthRouter } from './routes/health.routes.js';
+import { createApiRouter } from './routes/index.js';
 import type { Logger } from './utils/logger.js';
 
 const READINESS_DB_TIMEOUT_MS = 2_000;
@@ -16,12 +21,29 @@ export interface AppDependencies {
 
 /**
  * Builds the Express application without binding a port, so tests can drive it with Supertest.
- * Security middleware, error handling and API routes are added in later milestones.
+ * Middleware order matters: request id/logging first, then security headers and CORS, then body
+ * parsing, routes, and finally the 404 and error handlers.
  */
 export function createApp(deps: AppDependencies): Express {
+  const { config, logger } = deps;
   const app = express();
 
   app.disable('x-powered-by');
+  app.set('trust proxy', config.trustProxy);
+
+  app.use(createRequestLogger(logger));
+  app.use(helmet());
+  app.use(
+    cors({
+      origin: config.corsOrigins,
+      // Needed for the HttpOnly refresh-token cookie (M5).
+      credentials: true,
+      methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+      allowedHeaders: ['Content-Type', 'Authorization', REQUEST_ID_HEADER],
+      exposedHeaders: [REQUEST_ID_HEADER, 'RateLimit', 'RateLimit-Policy', 'Retry-After'],
+      maxAge: 600,
+    }),
+  );
   app.use(express.json({ limit: '100kb' }));
 
   app.use(
@@ -29,9 +51,13 @@ export function createApp(deps: AppDependencies): Express {
     createHealthRouter({
       checkDatabase: () => pingDatabase(deps.pool, READINESS_DB_TIMEOUT_MS),
       isShuttingDown: deps.isShuttingDown ?? (() => false),
-      logger: deps.logger,
+      logger,
     }),
   );
+  app.use('/api/v1', createApiRouter());
+
+  app.use(notFoundHandler);
+  app.use(createErrorHandler({ exposeInternalErrors: config.nodeEnv === 'development' }));
 
   return app;
 }
