@@ -2,6 +2,7 @@
 import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import prettier from 'eslint-config-prettier';
+import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
@@ -41,6 +42,13 @@ export default defineConfig(
   {
     files: ['**/scripts/**/*.ts'],
     rules: { 'no-console': 'off' },
+  },
+
+  // The React app runs in the browser, not Node, and must follow the Rules of Hooks.
+  {
+    files: ['web/src/**/*.{ts,tsx}'],
+    extends: [reactHooks.configs.flat.recommended],
+    languageOptions: { globals: globals.browser },
   },
 
   prettier,
