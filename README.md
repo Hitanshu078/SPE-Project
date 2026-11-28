@@ -3,8 +3,8 @@
 Cloud-native Learning Management System with AI-assisted answer-sheet evaluation.
 CSE 816 (Software Production Engineering) capstone.
 
-> **Status:** Phase 1, Milestone M1 (database layer). The Identity Service has its schema,
-> migrations and health probes; authentication endpoints follow. Full documentation arrives in M7.
+> **Status:** Phase 1, Milestone M3 (registration). The Identity Service has its schema,
+> migrations, health probes and registration; login and tokens follow. Full documentation arrives in M7.
 
 ## Repository layout
 
@@ -41,6 +41,30 @@ cp services/identity-service/.env.example services/identity-service/.env   # the
 npm run db:migrate -w @yoursarthi/identity-service
 npm run dev -w @yoursarthi/identity-service   # http://localhost:4001/health/ready
 ```
+
+## Creating the first administrator (development only)
+
+Public registration (`POST /api/v1/auth/register`) always creates a `STUDENT`. To create the
+first `ADMIN`, run the bootstrap script from `services/identity-service`. The password is read
+from an environment variable, not an argument, so it does not end up in shell history or the
+process list.
+
+```bash
+# bash / Git Bash
+read -rs BOOTSTRAP_ADMIN_PASSWORD && export BOOTSTRAP_ADMIN_PASSWORD
+npm run bootstrap:admin -- --email admin@example.com --name "Admin"
+unset BOOTSTRAP_ADMIN_PASSWORD
+```
+
+```powershell
+# PowerShell
+$env:BOOTSTRAP_ADMIN_PASSWORD = Read-Host -MaskInput 'Admin password'
+npm run bootstrap:admin -- --email admin@example.com --name "Admin"
+Remove-Item Env:BOOTSTRAP_ADMIN_PASSWORD
+```
+
+It refuses to run when `NODE_ENV=production` or when any admin already exists, and never
+promotes an existing account. It is not part of the production build.
 
 ## Migrations (`services/identity-service`)
 

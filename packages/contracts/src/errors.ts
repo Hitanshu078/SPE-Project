@@ -12,6 +12,9 @@ export const ErrorCode = {
   NOT_FOUND: 'NOT_FOUND',
   RATE_LIMITED: 'RATE_LIMITED',
 
+  // Identity
+  EMAIL_ALREADY_REGISTERED: 'EMAIL_ALREADY_REGISTERED',
+
   // Server and availability problems (5xx)
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   SERVICE_NOT_READY: 'SERVICE_NOT_READY',

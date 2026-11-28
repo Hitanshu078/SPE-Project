@@ -52,9 +52,19 @@ describe('validateBody', () => {
   it('rejects unexpected fields such as a client-supplied role', async () => {
     const res = await request(appWith())
       .post('/things')
-      .send({ email: 'a@example.com', age: 30, role: 'ADMIN' })
+      .send({ email: 'a@example.com', age: 30, role: 'ADMIN', profile: { nickname: 'ok', x: 1 } })
       .expect(400);
-    expect(res.body).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+    expect(res.body).toEqual({
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Request validation failed',
+        details: [
+          { path: 'profile.x', message: 'is not allowed' },
+          { path: 'role', message: 'is not allowed' },
+        ],
+      },
+    });
   });
 
   it('rejects a missing body (or a non-JSON content type) as a validation error', async () => {

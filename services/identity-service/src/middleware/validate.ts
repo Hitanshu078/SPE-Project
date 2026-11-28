@@ -4,10 +4,18 @@ import type { z } from 'zod';
 import { AppError } from '../utils/errors.js';
 
 export function toValidationIssues(error: z.ZodError): ValidationIssue[] {
-  return error.issues.map((issue) => ({
-    path: issue.path.map(String).join('.'),
-    message: issue.message,
-  }));
+  return error.issues.flatMap((issue) => {
+    const base = issue.path.map(String);
+    // Zod reports unknown fields as one issue on the parent object. Report one issue per field
+    // instead, so clients can see exactly which field (e.g. "role") is not allowed.
+    if (issue.code === 'unrecognized_keys') {
+      return issue.keys.map((key) => ({
+        path: [...base, key].join('.'),
+        message: 'is not allowed',
+      }));
+    }
+    return [{ path: base.join('.'), message: issue.message }];
+  });
 }
 
 /**

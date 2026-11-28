@@ -7,6 +7,7 @@ import { createErrorHandler, notFoundHandler } from './middleware/error-handler.
 import { createRequestLogger, REQUEST_ID_HEADER } from './middleware/request-logger.js';
 import { createHealthRouter } from './routes/health.routes.js';
 import { createApiRouter } from './routes/index.js';
+import { createAuthService } from './services/auth.service.js';
 import type { Logger } from './utils/logger.js';
 
 const READINESS_DB_TIMEOUT_MS = 2_000;
@@ -54,7 +55,10 @@ export function createApp(deps: AppDependencies): Express {
       logger,
     }),
   );
-  app.use('/api/v1', createApiRouter());
+  app.use(
+    '/api/v1',
+    createApiRouter({ config, authService: createAuthService({ pool: deps.pool }) }),
+  );
 
   app.use(notFoundHandler);
   app.use(createErrorHandler({ exposeInternalErrors: config.nodeEnv === 'development' }));

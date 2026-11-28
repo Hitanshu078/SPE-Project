@@ -1,10 +1,15 @@
 import { Router } from 'express';
+import type { AppConfig } from '../config/env.js';
+import type { AuthService } from '../services/auth.service.js';
+import { createAuthRouter } from './auth.routes.js';
 
-/**
- * Versioned API router, mounted at /api/v1. Feature routers (auth, users) are added in later
- * milestones.
- */
-export function createApiRouter(): Router {
+export interface ApiRouterDependencies {
+  config: AppConfig;
+  authService: AuthService;
+}
+
+/** Versioned API router, mounted at /api/v1. */
+export function createApiRouter(deps: ApiRouterDependencies): Router {
   const router = Router();
 
   // API responses carry tokens and personal data: never let browsers or proxies cache them.
@@ -12,6 +17,8 @@ export function createApiRouter(): Router {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
+
+  router.use('/auth', createAuthRouter(deps));
 
   return router;
 }
