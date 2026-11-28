@@ -1,0 +1,7 @@
+# Normalise line endings to LF in the repository and working tree, regardless of core.autocrlf.
+* text=auto eol=lf
+
+*.docx binary
+*.png binary
+*.jpg binary
+*.pdf binary

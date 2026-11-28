@@ -1,0 +1,138 @@
+import { z } from 'zod';
+import { parseDurationToSeconds } from '../utils/duration.js';
+
+const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
+
+const nonEmpty = z.string().trim().min(1, 'must not be empty');
+
+const duration = (fallback: string) =>
+  z
+    .string()
+    .trim()
+    .default(fallback)
+    .transform((value, ctx) => {
+      const seconds = parseDurationToSeconds(value);
+      if (seconds === null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `invalid duration "${value}" (use a positive number with s, m, h or d, e.g. 15m)`,
+        });
+        return z.NEVER;
+      }
+      return seconds;
+    });
+
+const postgresUrl = nonEmpty.refine(
+  (value) => {
+    try {
+      const { protocol } = new URL(value);
+      return protocol === 'postgres:' || protocol === 'postgresql:';
+    } catch {
+      return false;
+    }
+  },
+  { error: 'must be a postgres:// or postgresql:// connection URL' },
+);
+
+const corsOrigins = nonEmpty.transform((value, ctx) => {
+  const origins = value
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  for (const origin of origins) {
+    let parsed: URL | null = null;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      // handled below
+    }
+    // An origin is scheme://host[:port] only: no path, query, wildcard or trailing slash.
+    if (parsed?.origin !== origin) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `"${origin}" is not a valid origin (expected e.g. http://localhost:5173)`,
+      });
+      return z.NEVER;
+    }
+  }
+  return origins;
+});
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(4001),
+    LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
+
+    DATABASE_URL: postgresUrl,
+
+    JWT_ISSUER: nonEmpty,
+    JWT_AUDIENCE: nonEmpty,
+    JWT_ACCESS_TOKEN_TTL: duration('15m'),
+    JWT_REFRESH_TOKEN_TTL: duration('7d'),
+    JWT_PRIVATE_KEY_PATH: nonEmpty,
+    JWT_PUBLIC_KEY_PATH: nonEmpty,
+    JWT_KEY_ID: nonEmpty,
+
+    CORS_ORIGIN: corsOrigins,
+  })
+  .refine((env) => env.JWT_ACCESS_TOKEN_TTL < env.JWT_REFRESH_TOKEN_TTL, {
+    error: 'must be shorter than JWT_REFRESH_TOKEN_TTL',
+    path: ['JWT_ACCESS_TOKEN_TTL'],
+  });
+
+type ParsedEnv = z.infer<typeof envSchema>;
+
+/** Validated, typed configuration consumed by the rest of the service. */
+export interface AppConfig {
+  nodeEnv: ParsedEnv['NODE_ENV'];
+  isProduction: boolean;
+  port: number;
+  logLevel: ParsedEnv['LOG_LEVEL'];
+  databaseUrl: string;
+  jwt: {
+    issuer: string;
+    audience: string;
+    accessTokenTtlSeconds: number;
+    refreshTokenTtlSeconds: number;
+    privateKeyPath: string;
+    publicKeyPath: string;
+    keyId: string;
+  };
+  corsOrigins: string[];
+}
+
+export class ConfigError extends Error {
+  constructor(details: string) {
+    super(`Invalid environment configuration:\n${details}`);
+    this.name = 'ConfigError';
+  }
+}
+
+/** Pure function: validates an environment map and returns typed config, or throws ConfigError. */
+export function parseConfig(env: Record<string, string | undefined>): AppConfig {
+  const result = envSchema.safeParse(env);
+  if (!result.success) {
+    throw new ConfigError(z.prettifyError(result.error));
+  }
+
+  const e = result.data;
+  return {
+    nodeEnv: e.NODE_ENV,
+    isProduction: e.NODE_ENV === 'production',
+    port: e.PORT,
+    logLevel: e.LOG_LEVEL,
+    databaseUrl: e.DATABASE_URL,
+    jwt: {
+      issuer: e.JWT_ISSUER,
+      audience: e.JWT_AUDIENCE,
+      accessTokenTtlSeconds: e.JWT_ACCESS_TOKEN_TTL,
+      refreshTokenTtlSeconds: e.JWT_REFRESH_TOKEN_TTL,
+      privateKeyPath: e.JWT_PRIVATE_KEY_PATH,
+      publicKeyPath: e.JWT_PUBLIC_KEY_PATH,
+      keyId: e.JWT_KEY_ID,
+    },
+    corsOrigins: e.CORS_ORIGIN,
+  };
+}

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+package-lock.json
+*.docx
+with.java
+docs/BLUEPRINT.md
