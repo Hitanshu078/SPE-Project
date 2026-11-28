@@ -1,12 +1,7 @@
 import { Router } from 'express';
-import type { AppConfig } from '../config/env.js';
-import type { AuthService } from '../services/auth.service.js';
-import { createAuthRouter } from './auth.routes.js';
+import { createAuthRouter, type AuthRouterDependencies } from './auth.routes.js';
 
-export interface ApiRouterDependencies {
-  config: AppConfig;
-  authService: AuthService;
-}
+export type ApiRouterDependencies = AuthRouterDependencies;
 
 /** Versioned API router, mounted at /api/v1. */
 export function createApiRouter(deps: ApiRouterDependencies): Router {

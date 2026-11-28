@@ -12,6 +12,20 @@ export const ErrorCode = {
   NOT_FOUND: 'NOT_FOUND',
   RATE_LIMITED: 'RATE_LIMITED',
 
+  // Authentication (401) and account state
+  /** No access token was presented. */
+  UNAUTHENTICATED: 'UNAUTHENTICATED',
+  /** The access token is malformed, forged, for another audience, etc. */
+  INVALID_TOKEN: 'INVALID_TOKEN',
+  /** The access token was valid but has expired: the client should call /auth/refresh. */
+  TOKEN_EXPIRED: 'TOKEN_EXPIRED',
+  INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+  /** Missing, unknown, expired or revoked refresh token: the client must log in again. */
+  INVALID_REFRESH_TOKEN: 'INVALID_REFRESH_TOKEN',
+  /** An already-used refresh token was presented again; the whole session was revoked. */
+  REFRESH_TOKEN_REUSED: 'REFRESH_TOKEN_REUSED',
+  ACCOUNT_DISABLED: 'ACCOUNT_DISABLED',
+
   // Identity
   EMAIL_ALREADY_REGISTERED: 'EMAIL_ALREADY_REGISTERED',
 
@@ -19,6 +33,8 @@ export const ErrorCode = {
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   SERVICE_NOT_READY: 'SERVICE_NOT_READY',
   SHUTTING_DOWN: 'SHUTTING_DOWN',
+  /** Access tokens cannot be verified right now (signing keys unreachable). Retry later. */
+  AUTH_UNAVAILABLE: 'AUTH_UNAVAILABLE',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

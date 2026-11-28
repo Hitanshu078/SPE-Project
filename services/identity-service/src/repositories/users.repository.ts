@@ -60,6 +60,29 @@ export async function insertUser(db: Db, user: NewUser): Promise<UserRecord> {
   return toRecord(row);
 }
 
+// `column` is interpolated into SQL, so it is restricted to known literals by its type.
+async function findOne(db: Db, column: 'email' | 'id', value: string): Promise<UserRecord | null> {
+  const { rows } = await db.query<UserRow>(
+    `SELECT ${USER_COLUMNS} FROM users WHERE ${column} = $1`,
+    [value],
+  );
+  const [row] = rows;
+  return row ? toRecord(row) : null;
+}
+
+/** `email` must already be normalised. */
+export function findUserByEmail(db: Db, email: string): Promise<UserRecord | null> {
+  return findOne(db, 'email', email);
+}
+
+export function findUserById(db: Db, id: string): Promise<UserRecord | null> {
+  return findOne(db, 'id', id);
+}
+
+export async function updatePasswordHash(db: Db, id: string, passwordHash: string): Promise<void> {
+  await db.query('UPDATE users SET password_hash = $2 WHERE id = $1', [id, passwordHash]);
+}
+
 export async function existsUserWithRole(db: Db, role: Role): Promise<boolean> {
   const { rows } = await db.query<{ exists: boolean }>(
     'SELECT EXISTS (SELECT 1 FROM users WHERE role = $1) AS exists',

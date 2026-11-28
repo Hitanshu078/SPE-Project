@@ -42,3 +42,17 @@ export const registerSchema = z.strictObject({
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;
+
+/**
+ * Login. The password is checked only for presence and the upper bound, not the registration
+ * policy: a policy change must never lock out accounts created under the old one.
+ */
+export const loginSchema = z.strictObject({
+  email: emailSchema,
+  password: z
+    .string({ error: 'is required' })
+    .min(1, 'is required')
+    .max(PASSWORD_MAX_LENGTH, `must be at most ${PASSWORD_MAX_LENGTH} characters`),
+});
+
+export type LoginInput = z.infer<typeof loginSchema>;

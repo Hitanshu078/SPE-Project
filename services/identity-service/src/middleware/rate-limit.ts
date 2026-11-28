@@ -1,17 +1,21 @@
 import { ErrorCode } from '@yoursarthi/contracts';
 import { rateLimit } from 'express-rate-limit';
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { AppError } from '../utils/errors.js';
 
 export interface RateLimiterOptions {
   windowSeconds: number;
-  /** Max requests per client per window. */
+  /** Max counted requests per key per window. */
   limit: number;
+  /** What to count by. Default: the client IP (respecting the "trust proxy" setting). */
+  key?: (req: Request) => string;
+  /** Count only failed (4xx/5xx) responses, e.g. failed logins. Default false. */
+  countOnlyFailures?: boolean;
 }
 
 /**
- * Per-client-IP fixed-window rate limiter that answers with the standard error envelope (429)
- * and the IETF RateLimit / RateLimit-Policy headers.
+ * Fixed-window rate limiter that answers with the standard error envelope (429) and the IETF
+ * RateLimit / RateLimit-Policy headers.
  *
  * The counters live in process memory, so each replica limits independently: with N replicas the
  * effective limit is up to N times higher. Acceptable for this phase; a shared store can be
@@ -23,6 +27,8 @@ export function createRateLimiter(options: RateLimiterOptions): RequestHandler {
     limit: options.limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
+    skipSuccessfulRequests: options.countOnlyFailures ?? false,
+    ...(options.key && { keyGenerator: options.key }),
     handler: (_req, _res, next) => {
       next(new AppError(429, ErrorCode.RATE_LIMITED, 'Too many requests, please try again later'));
     },

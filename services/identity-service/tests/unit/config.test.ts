@@ -86,7 +86,20 @@ describe('parseConfig', () => {
   it('defaults TRUST_PROXY to false and rate limiting to 20 requests per 15 minutes', () => {
     const config = parseConfig(validEnv());
     expect(config.trustProxy).toBe(false);
-    expect(config.rateLimit).toEqual({ windowSeconds: 900, authMax: 20 });
+    expect(config.rateLimit).toEqual({ windowSeconds: 900, authMax: 20, loginEmailMax: 10 });
+  });
+
+  it('defaults the refresh cookie to Secure (fail safe)', () => {
+    expect(parseConfig(validEnv()).refreshCookie.secure).toBe(true);
+    expect(parseConfig(validEnv({ REFRESH_COOKIE_SECURE: 'false' })).refreshCookie.secure).toBe(
+      false,
+    );
+  });
+
+  it.each(['yes', '1', 'TRUE', ''])('rejects REFRESH_COOKIE_SECURE=%j', (value) => {
+    expect(() => parseConfig(validEnv({ REFRESH_COOKIE_SECURE: value }))).toThrow(
+      /REFRESH_COOKIE_SECURE/,
+    );
   });
 
   it.each<[string, false | number]>([

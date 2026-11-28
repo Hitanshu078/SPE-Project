@@ -1,4 +1,4 @@
-import type { Role } from './identity.js';
+import type { PublicUser, Role } from './identity.js';
 
 /**
  * The verified claims of a YourSarthi access token (an RS256 JWT issued by the Identity Service).
@@ -22,6 +22,18 @@ export interface AccessTokenClaims {
   exp: number;
   /** Unique token id. */
   jti: string;
+}
+
+/**
+ * `data` of a successful login or refresh. The refresh token is NOT in the body: it is set as an
+ * HttpOnly cookie, so page scripts (and therefore XSS) can never read it.
+ */
+export interface AuthTokenResponse {
+  accessToken: string;
+  tokenType: 'Bearer';
+  /** Access-token lifetime in seconds. Refresh shortly before it elapses. */
+  expiresIn: number;
+  user: PublicUser;
 }
 
 /** The JWT `typ` header value for access tokens (RFC 9068). */

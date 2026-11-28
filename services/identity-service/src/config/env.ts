@@ -125,6 +125,13 @@ const previousPublicKeys = z
     return entries;
   });
 
+/** "true"/"false" only: anything else (e.g. "yes", "1") is a configuration error. */
+const booleanString = (fallback: boolean) =>
+  z
+    .enum(['true', 'false'], { error: 'must be "true" or "false"' })
+    .default(fallback ? 'true' : 'false')
+    .transform((value) => value === 'true');
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -151,6 +158,12 @@ const envSchema = z
     TRUST_PROXY: trustProxy,
     RATE_LIMIT_WINDOW: duration('15m'),
     RATE_LIMIT_AUTH_MAX: z.coerce.number().int().min(1).max(10_000).default(20),
+    // Failed logins allowed per email address per window, from any IP (credential stuffing).
+    RATE_LIMIT_LOGIN_EMAIL_MAX: z.coerce.number().int().min(1).max(10_000).default(10),
+
+    // Send the refresh-token cookie only over HTTPS. Keep true anywhere reachable by others;
+    // set false only for local HTTP development (some browsers drop Secure cookies on http://).
+    REFRESH_COOKIE_SECURE: booleanString(true),
   })
   .refine((env) => env.JWT_ACCESS_TOKEN_TTL < env.JWT_REFRESH_TOKEN_TTL, {
     error: 'must be shorter than JWT_REFRESH_TOKEN_TTL',
@@ -197,6 +210,11 @@ export interface AppConfig {
     windowSeconds: number;
     /** Max requests per client IP per window on credential endpoints (login, register). */
     authMax: number;
+    /** Max failed logins per email address per window. */
+    loginEmailMax: number;
+  };
+  refreshCookie: {
+    secure: boolean;
   };
 }
 
@@ -239,6 +257,10 @@ export function parseConfig(env: Record<string, string | undefined>): AppConfig 
     rateLimit: {
       windowSeconds: e.RATE_LIMIT_WINDOW,
       authMax: e.RATE_LIMIT_AUTH_MAX,
+      loginEmailMax: e.RATE_LIMIT_LOGIN_EMAIL_MAX,
+    },
+    refreshCookie: {
+      secure: e.REFRESH_COOKIE_SECURE,
     },
   };
 }

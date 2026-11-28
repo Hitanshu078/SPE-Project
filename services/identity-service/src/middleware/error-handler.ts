@@ -95,6 +95,6 @@ export function createErrorHandler(options: ErrorHandlerOptions): ErrorRequestHa
       body.error.details = { name: error.name, message: error.message, stack: error.stack };
     }
 
-    res.status(appError.status).json(body);
+    res.status(appError.status).set(appError.headers).json(body);
   };
 }

@@ -1,3 +1,4 @@
+import { createAccessTokenVerifier } from '@yoursarthi/common';
 import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
@@ -10,6 +11,7 @@ import { createHealthRouter } from './routes/health.routes.js';
 import { createApiRouter } from './routes/index.js';
 import { createJwksRouter } from './routes/jwks.routes.js';
 import { createAuthService } from './services/auth.service.js';
+import { createTokenService } from './services/token.service.js';
 import type { Logger } from './utils/logger.js';
 
 const READINESS_DB_TIMEOUT_MS = 2_000;
@@ -30,6 +32,22 @@ export interface AppDependencies {
  */
 export function createApp(deps: AppDependencies): Express {
   const { config, logger } = deps;
+
+  const tokenService = createTokenService({ keyStore: deps.keyStore, jwt: config.jwt });
+  const authService = createAuthService({
+    pool: deps.pool,
+    tokenService,
+    refreshTokenTtlSeconds: config.jwt.refreshTokenTtlSeconds,
+    logger,
+  });
+  // The Identity Service verifies its own access tokens with the same shared verifier as every
+  // other service, reading its in-memory JWKS instead of fetching it over HTTP.
+  const accessTokenVerifier = createAccessTokenVerifier({
+    issuer: config.jwt.issuer,
+    audience: config.jwt.audience,
+    keys: { jwks: deps.keyStore.jwks },
+  });
+
   const app = express();
 
   app.disable('x-powered-by');
@@ -59,10 +77,7 @@ export function createApp(deps: AppDependencies): Express {
     }),
   );
   app.use(createJwksRouter(deps.keyStore));
-  app.use(
-    '/api/v1',
-    createApiRouter({ config, authService: createAuthService({ pool: deps.pool }) }),
-  );
+  app.use('/api/v1', createApiRouter({ config, authService, accessTokenVerifier }));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler({ exposeInternalErrors: config.nodeEnv === 'development' }));

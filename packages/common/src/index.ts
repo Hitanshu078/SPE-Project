@@ -7,3 +7,5 @@ export {
   type AccessTokenVerifier,
   type AccessTokenVerifierOptions,
 } from './access-token-verifier.js';
+export { AppError } from './app-error.js';
+export { authenticate, requireAuth } from './authenticate.js';
