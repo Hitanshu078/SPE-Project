@@ -1,5 +1,10 @@
 import { createApp } from './app.js';
-import { ConfigError, parseConfig, type AppConfig } from './config/env.js';
+import {
+  ConfigError,
+  parseConfig,
+  productionConfigWarnings,
+  type AppConfig,
+} from './config/env.js';
 import { createPool, pingDatabase } from './db/pool.js';
 import { KeyStoreError, loadKeyStore, type KeyStore } from './keys/key-store.js';
 import { createLogger } from './utils/logger.js';
@@ -35,6 +40,9 @@ async function loadKeyStoreOrExit(jwt: AppConfig['jwt']): Promise<KeyStore> {
 const config = loadConfigOrExit();
 const keyStore = await loadKeyStoreOrExit(config.jwt);
 const logger = createLogger(config);
+for (const warning of productionConfigWarnings(config)) {
+  logger.warn(`insecure configuration: ${warning}`);
+}
 const pool = createPool(config.database, logger);
 
 let shuttingDown = false;

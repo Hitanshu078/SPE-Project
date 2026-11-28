@@ -264,3 +264,28 @@ export function parseConfig(env: Record<string, string | undefined>): AppConfig 
     },
   };
 }
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Settings that are valid but unsafe in production. They are warnings, not errors, because a
+ * local Minikube demo may legitimately run in production mode over plain HTTP; the warnings make
+ * sure that is a deliberate choice rather than a copied development .env file.
+ */
+export function productionConfigWarnings(config: AppConfig): string[] {
+  if (!config.isProduction) return [];
+  const warnings: string[] = [];
+
+  if (!config.refreshCookie.secure) {
+    warnings.push(
+      'REFRESH_COOKIE_SECURE=false in production: refresh tokens will be sent over plain HTTP',
+    );
+  }
+  for (const origin of config.corsOrigins) {
+    const { protocol, hostname } = new URL(origin);
+    if (protocol === 'http:' && !LOCAL_HOSTS.has(hostname)) {
+      warnings.push(`CORS_ORIGIN allows the non-HTTPS origin ${origin} in production`);
+    }
+  }
+  return warnings;
+}

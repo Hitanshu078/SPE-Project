@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, parseConfig } from '../../src/config/env.js';
+import { ConfigError, parseConfig, productionConfigWarnings } from '../../src/config/env.js';
 import { validEnv } from '../helpers/env.js';
 
 describe('parseConfig', () => {
@@ -152,6 +152,37 @@ describe('parseConfig', () => {
 
   it.each(['has space', 'x'.repeat(65), 'key/1'])('rejects the JWT_KEY_ID %j', (kid) => {
     expect(() => parseConfig(validEnv({ JWT_KEY_ID: kid }))).toThrow(/JWT_KEY_ID/);
+  });
+
+  describe('productionConfigWarnings', () => {
+    const prod = (overrides: Record<string, string> = {}) =>
+      parseConfig(
+        validEnv({ NODE_ENV: 'production', CORS_ORIGIN: 'https://app.example', ...overrides }),
+      );
+
+    it('is silent for a safe production configuration', () => {
+      expect(productionConfigWarnings(prod())).toEqual([]);
+    });
+
+    it('is silent outside production, whatever the settings', () => {
+      const dev = parseConfig(
+        validEnv({ REFRESH_COOKIE_SECURE: 'false', CORS_ORIGIN: 'http://insecure.example' }),
+      );
+      expect(productionConfigWarnings(dev)).toEqual([]);
+    });
+
+    it('warns about a non-Secure refresh cookie in production', () => {
+      expect(productionConfigWarnings(prod({ REFRESH_COOKIE_SECURE: 'false' }))).toEqual([
+        expect.stringMatching(/REFRESH_COOKIE_SECURE=false/) as string,
+      ]);
+    });
+
+    it('warns about public non-HTTPS CORS origins, but not localhost', () => {
+      const warnings = productionConfigWarnings(
+        prod({ CORS_ORIGIN: 'http://localhost:5173,http://app.example,https://ok.example' }),
+      );
+      expect(warnings).toEqual([expect.stringMatching(/http:\/\/app\.example/) as string]);
+    });
   });
 
   it('explains an unencoded "@" in the database password', () => {

@@ -1,0 +1,11 @@
+# Architecture Decision Records
+
+Short records of significant decisions: the context, what we chose, and what it costs us.
+An accepted ADR is not edited to change its meaning; a later ADR supersedes it instead.
+
+| ADR                                            | Decision                                               | Status   |
+| ---------------------------------------------- | ------------------------------------------------------ | -------- |
+| [0001](0001-rs256-asymmetric-access-tokens.md) | RS256 (asymmetric) access tokens with a published JWKS | Accepted |
+| [0002](0002-refresh-token-rotation.md)         | Opaque, rotated refresh tokens with reuse detection    | Accepted |
+| [0003](0003-database-per-service.md)           | Each service owns its own PostgreSQL database          | Accepted |
+| [0004](0004-authn-authz-middleware.md)         | Shared `authenticate` + `authorizeRoles` middleware    | Accepted |

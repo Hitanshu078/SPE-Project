@@ -1,30 +1,79 @@
 # YourSarthi
 
-Cloud-native Learning Management System with AI-assisted answer-sheet evaluation.
-CSE 816 (Software Production Engineering) capstone.
+YourSarthi is a cloud-native Learning Management System with AI-assisted evaluation of answer
+sheets, built as a set of microservices. It is the CSE 816 (Software Production Engineering)
+capstone project.
 
-> **Status:** Phase 1, Milestone M6 (RBAC). The Identity Service supports registration, login,
-> refresh-token rotation with reuse detection, logout, logout-all, role-based access control and
-> profile endpoints, and publishes its JWKS. Full documentation arrives in M7.
+> **Status: Phase 1 complete.** The **Identity Service** is implemented, tested and documented:
+> accounts, Argon2id passwords, RS256 access tokens, rotated refresh-token sessions with reuse
+> detection, role-based access control and a JWKS endpoint that lets future services verify tokens
+> locally. Later phases add the Academic, Assessment and Evaluation services, the evaluation
+> worker, the React frontend, and the container, Kubernetes, CI/CD and observability stack.
+
+- [Technology stack](#technology-stack)
+- [Repository layout](#repository-layout)
+- [Prerequisites](#prerequisites)
+- [Local setup](#local-setup)
+- [Development commands](#development-commands)
+- [Testing](#testing)
+- [Database migrations](#database-migrations)
+- [Creating the first administrator](#creating-the-first-administrator-development-only)
+- [API summary](#api-summary)
+- [Try it with curl](#try-it-with-curl)
+- [Documentation](#documentation)
+
+## Technology stack
+
+| Area       | Choice                                                                          |
+| ---------- | ------------------------------------------------------------------------------- |
+| Runtime    | Node.js 22, TypeScript 6 (strict, ESM), Express 5                               |
+| Database   | PostgreSQL (one database per service), `pg`, node-pg-migrate (SQL migrations)   |
+| Security   | `jose` (RS256 JWT, JWKS), Argon2id (`argon2`), helmet, CORS, express-rate-limit |
+| Validation | Zod 4 (request bodies, queries and environment configuration)                   |
+| Logging    | pino / pino-http (structured JSON, request ids, redaction)                      |
+| Quality    | Vitest, Supertest, ESLint (type-aware), Prettier, npm workspaces                |
 
 ## Repository layout
 
 ```
-services/identity-service/   Authentication, users, roles, RS256 JWT + JWKS (in progress)
-packages/contracts/          Shared API types: response envelope, error codes, roles, token claims
-packages/common/             Shared runtime code: access-token verification via JWKS
-docs/                        Architecture notes, API reference, ADRs
+services/
+  identity-service/     authentication, users, roles, JWT issuance, sessions, JWKS
+    src/                config, keys, db, repositories, services, controllers, routes, middleware
+    migrations/         versioned SQL migrations
+    scripts/            dev tooling: keys:generate, bootstrap:admin
+    tests/              unit/ and integration/ (Vitest + Supertest)
+packages/
+  contracts/            shared API types: envelope, error codes, roles, token claims
+  common/               shared runtime: access-token verifier, authenticate, authorizeRoles, AppError
+web/                    React single-page app (Vite, TypeScript); calls the API via relative /api
+  src/components/ui/    design kit: Button, TextField, Card, Badge, Banner, Spinner
+  src/styles/           design tokens and component styles
+docs/
+  architecture/         identity-service.md: design, flows, security, operations
+  api/                  identity-api.md: endpoint reference and client guide
+  decisions/            architecture decision records (ADRs)
 ```
+
+Each service is independently buildable and runnable. Shared packages contain only code that more
+than one service needs. In development they resolve to their TypeScript source, so no build step
+is needed; production builds use their compiled `dist/`.
 
 ## Prerequisites
 
-- Node.js >= 22.12 and npm >= 10
-- PostgreSQL 16+
+- **Node.js ≥ 22.12** and **npm ≥ 10**
+- **PostgreSQL ≥ 16**, running locally (developed against PostgreSQL 18)
+- Git
 
-## Database setup (once)
+## Local setup
 
-Each service owns its own database. Create the Identity Service role and databases as a
-PostgreSQL superuser (`psql -U postgres -h localhost`):
+**1. Install dependencies** (all workspaces):
+
+```bash
+npm install
+```
+
+**2. Create the database role and databases.** As a PostgreSQL superuser
+(`psql -U postgres -h localhost`):
 
 ```sql
 CREATE ROLE yoursarthi_identity WITH LOGIN PASSWORD 'choose-a-strong-password';
@@ -32,25 +81,112 @@ CREATE DATABASE identity_db      OWNER yoursarthi_identity;
 CREATE DATABASE identity_test_db OWNER yoursarthi_identity;
 ```
 
-Then set `DATABASE_URL` and `TEST_DATABASE_URL` in `services/identity-service/.env`.
-Percent-encode special characters in the password (`@` becomes `%40`).
-
-## Quick start
+**3. Configure the environment:**
 
 ```bash
-npm install                                   # installs all workspaces
-cp services/identity-service/.env.example services/identity-service/.env   # then edit it
-npm run keys:generate -w @yoursarthi/identity-service   # RSA signing keys into .keys/ (gitignored)
-npm run db:migrate -w @yoursarthi/identity-service
-npm run dev -w @yoursarthi/identity-service   # http://localhost:4001/health/ready
+cd services/identity-service
+cp .env.example .env
 ```
+
+Edit `.env` and set `DATABASE_URL` and `TEST_DATABASE_URL` to your password. Percent-encode
+special characters in it (`@` becomes `%40`, `#` becomes `%23`). For local HTTP development, keep
+`REFRESH_COOKIE_SECURE=false`. Every variable is documented in `.env.example` and in the
+[configuration reference](docs/architecture/identity-service.md#configuration). The service
+validates its configuration at startup and exits with a clear message if anything is missing or
+invalid. `.env` is gitignored; never commit it.
+
+**4. Generate the token-signing keys** (into `.keys/`, gitignored):
+
+```bash
+npm run keys:generate
+```
+
+**5. Apply the migrations and start the service:**
+
+```bash
+npm run db:migrate
+npm run dev                 # http://localhost:4001, restarts on file changes
+curl http://localhost:4001/health/ready
+```
+
+**6. Start the web app** (in a second terminal, from the repository root):
+
+```bash
+npm run dev -w @yoursarthi/web   # http://localhost:5173
+```
+
+The Vite dev server forwards `/api/*` to the Identity Service, so the browser talks to one origin
+(no CORS, and the refresh cookie works as it will in production). Point it elsewhere with
+`IDENTITY_SERVICE_URL=http://host:port`. Port 5173 is required (`strictPort`); if another app is
+using it, Vite stops with "Port 5173 is in use" instead of silently picking another port.
+
+> **Web app status:** milestone F0 (scaffold and design kit). The page is a component preview;
+> login, profile and admin pages arrive in F1-F3.
+
+## Development commands
+
+From the repository root:
+
+| Command             | What it does                                                  |
+| ------------------- | ------------------------------------------------------------- |
+| `npm run check`     | format check + lint + typecheck + tests + build (the CI gate) |
+| `npm test`          | run every workspace's tests                                   |
+| `npm run lint`      | ESLint (strict, type-aware); `lint:fix` to auto-fix           |
+| `npm run typecheck` | `tsc --noEmit` in every workspace                             |
+| `npm run format`    | apply Prettier; `format:check` to verify                      |
+| `npm run build`     | compile every workspace to `dist/`, in dependency order       |
+
+From `services/identity-service`:
+
+| Command                   | What it does                                             |
+| ------------------------- | -------------------------------------------------------- |
+| `npm run dev`             | run from TypeScript with reload (reads `.env`)           |
+| `npm run build`           | compile to `dist/`                                       |
+| `npm start`               | run the compiled service (`node dist/server.js`)         |
+| `npm run keys:generate`   | generate the RSA signing key pair (refuses to overwrite) |
+| `npm run bootstrap:admin` | create the first administrator (development only)        |
+
+## Testing
+
+Integration tests need the **test database** from step 2 (`TEST_DATABASE_URL` in `.env`). Its
+name must end in `_test` or `_test_db`; the test helpers refuse any other database, because they
+truncate tables. Before the integration suite runs, every migration is reverted and re-applied,
+so broken down-migrations are caught too.
+
+```bash
+npm test                                     # everything (from the root)
+cd services/identity-service
+npm run test:unit                            # no database needed
+npm run test:integration                     # needs TEST_DATABASE_URL
+npm run test:watch
+```
+
+The suite covers password hashing, token signing and verification (including forged, expired,
+`alg: none`, HS256 key-confusion, wrong issuer/audience/`kid`/`typ` tokens), RBAC, validation,
+registration, login, refresh rotation and replay detection (including a deterministic row-lock
+test), logout, logout-all, the JWKS contract across processes, health probes, security headers,
+CORS and rate limiting.
+
+## Database migrations
+
+Versioned plain-SQL files in `services/identity-service/migrations/`, applied with
+node-pg-migrate. There is no automatic schema synchronisation. Run from
+`services/identity-service`:
+
+| Command                                 | What it does                                  |
+| --------------------------------------- | --------------------------------------------- |
+| `npm run db:migrate`                    | apply all pending migrations (`DATABASE_URL`) |
+| `npm run db:rollback [-- <n>\|all]`     | revert the last migration (or n / all)        |
+| `npm run db:migrate:test`               | migrate `TEST_DATABASE_URL`                   |
+| `npm run db:create-migration -- <name>` | create a new timestamped `.sql` migration     |
+
+In a container, run `node dist/db/migrate-cli.js up` (no dev tooling needed).
 
 ## Creating the first administrator (development only)
 
-Public registration (`POST /api/v1/auth/register`) always creates a `STUDENT`. To create the
-first `ADMIN`, run the bootstrap script from `services/identity-service`. The password is read
-from an environment variable, not an argument, so it does not end up in shell history or the
-process list.
+Public registration always creates a `STUDENT`. To create the first `ADMIN`, run the bootstrap
+script from `services/identity-service`. The password is read from an environment variable, not
+an argument, so it does not end up in shell history or the process list.
 
 ```bash
 # bash / Git Bash
@@ -60,16 +196,20 @@ unset BOOTSTRAP_ADMIN_PASSWORD
 ```
 
 ```powershell
-# PowerShell
-$env:BOOTSTRAP_ADMIN_PASSWORD = Read-Host -MaskInput 'Admin password'
+# PowerShell (Windows PowerShell 5.1 and PowerShell 7)
+$secure = Read-Host -AsSecureString 'Admin password'
+$env:BOOTSTRAP_ADMIN_PASSWORD = [System.Net.NetworkCredential]::new('', $secure).Password
 npm run bootstrap:admin -- --email admin@example.com --name "Admin"
 Remove-Item Env:BOOTSTRAP_ADMIN_PASSWORD
 ```
 
-It refuses to run when `NODE_ENV=production` or when any admin already exists, and never
-promotes an existing account. It is not part of the production build.
+It refuses to run when `NODE_ENV=production` or when any admin already exists, never promotes an
+existing account, and is not part of the production build.
 
-## Endpoints
+## API summary
+
+Full details, request and response examples and error codes are in the
+[API reference](docs/api/identity-api.md).
 
 | Method & path                  | Auth                           | Purpose                                                       |
 | ------------------------------ | ------------------------------ | ------------------------------------------------------------- |
@@ -82,33 +222,42 @@ promotes an existing account. It is not part of the production build.
 | `GET /api/v1/users`            | Bearer token, ADMIN            | paginated user list (`page`, `pageSize`, `role`)              |
 | `GET /api/v1/rbac-demo/staff`  | Bearer token, ADMIN or FACULTY | RBAC demonstration route                                      |
 | `GET /.well-known/jwks.json`   | none                           | public signing keys for other services                        |
+| `GET /health/live`             | none                           | liveness (process is up)                                      |
+| `GET /health/ready`            | none                           | readiness (PostgreSQL reachable, not shutting down)           |
 
-`refresh` and `logout` require `Content-Type: application/json`. The refresh cookie is `Secure` by
-default; set `REFRESH_COOKIE_SECURE=false` only for local HTTP development, otherwise browsers and
-curl will not send it over `http://`. A full API reference arrives in M7.
+Responses use one envelope: `{ "success": true, "data": …, "message": … }` or
+`{ "success": false, "error": { "code": …, "message": … } }`. `refresh` and `logout` require
+`Content-Type: application/json`.
 
-## Migrations (`services/identity-service`)
+## Try it with curl
 
-Versioned plain-SQL files in `migrations/`, applied with node-pg-migrate. There is no automatic
-schema synchronisation.
+With the service running (`npm run dev`) and `REFRESH_COOKIE_SECURE=false` in `.env`:
 
-| Command                                 | What it does                                  |
-| --------------------------------------- | --------------------------------------------- |
-| `npm run db:migrate`                    | apply all pending migrations (`DATABASE_URL`) |
-| `npm run db:rollback [-- <n>\|all]`     | revert the last migration (or n / all)        |
-| `npm run db:migrate:test`               | migrate `TEST_DATABASE_URL`                   |
-| `npm run db:create-migration -- <name>` | create a new timestamped `.sql` migration     |
+```bash
+API=http://localhost:4001/api/v1
+JSON='Content-Type: application/json'
 
-The integration test suite reverts and re-applies every migration on each run, so broken down
-migrations are caught immediately.
+curl -s -X POST $API/auth/register -H "$JSON" \
+  -d '{"name":"Asha Rao","email":"asha@example.com","password":"a-long-passphrase"}'
 
-## Commands (from the repo root)
+# Log in; the refresh cookie goes into cookies.txt, the access token into $TOKEN
+TOKEN=$(curl -s -c cookies.txt -X POST $API/auth/login -H "$JSON" \
+  -d '{"email":"asha@example.com","password":"a-long-passphrase"}' \
+  | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0,'utf8')).data.accessToken)")
 
-| Command             | What it does                                                  |
-| ------------------- | ------------------------------------------------------------- |
-| `npm run check`     | format check + lint + typecheck + tests + build (the CI gate) |
-| `npm test`          | run every workspace's tests                                   |
-| `npm run lint`      | ESLint (type-aware, strict)                                   |
-| `npm run typecheck` | `tsc --noEmit` in every workspace                             |
-| `npm run format`    | apply Prettier                                                |
-| `npm run build`     | compile every workspace to `dist/`                            |
+curl -s $API/users/me -H "Authorization: Bearer $TOKEN"            # 200: your profile
+curl -s $API/users -H "Authorization: Bearer $TOKEN"               # 403: students are not admins
+curl -s -b cookies.txt -c cookies.txt -X POST $API/auth/refresh -H "$JSON" -d '{}'  # rotate
+curl -s -b cookies.txt -X POST $API/auth/logout -H "$JSON" -d '{}'                   # end session
+```
+
+## Documentation
+
+- [Identity Service architecture](docs/architecture/identity-service.md): components, login /
+  refresh / verification flows, database design, security considerations, configuration,
+  operations (key rotation, deployment notes) and how new services integrate.
+- [Identity API reference](docs/api/identity-api.md): every endpoint, error codes, and the client
+  integration guide for the frontend.
+- [Architecture decision records](docs/decisions/README.md): RS256, refresh-token rotation,
+  database per service, authentication/authorization middleware.
+- `docs/BLUEPRINT.md`: the overall project plan for all phases.
