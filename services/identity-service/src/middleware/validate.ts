@@ -1,5 +1,5 @@
 import { ErrorCode, type ValidationIssue } from '@yoursarthi/contracts';
-import type { RequestHandler } from 'express';
+import type { RequestHandler, Response } from 'express';
 import type { z } from 'zod';
 import { AppError } from '../utils/errors.js';
 
@@ -16,6 +16,34 @@ export function toValidationIssues(error: z.ZodError): ValidationIssue[] {
     }
     return [{ path: base.join('.'), message: issue.message }];
   });
+}
+
+/**
+ * Validates `req.query`. Express 5 makes `req.query` read-only, so the parsed (coerced, defaulted)
+ * value is stored in `res.locals.query`; read it with `validatedQuery(res)`.
+ */
+export function validateQuery(schema: z.ZodType): RequestHandler {
+  return (req, res, next) => {
+    const result = schema.safeParse(req.query);
+    if (!result.success) {
+      next(
+        new AppError(400, ErrorCode.VALIDATION_ERROR, 'Invalid query parameters', {
+          details: toValidationIssues(result.error),
+        }),
+      );
+      return;
+    }
+    res.locals.query = result.data;
+    next();
+  };
+}
+
+/**
+ * The query parsed by `validateQuery`. Pass the same schema: its inferred type is the return
+ * type, so the handler's view of the query cannot drift from what was validated.
+ */
+export function validatedQuery<S extends z.ZodType>(res: Response, _schema: S): z.infer<S> {
+  return res.locals.query as z.infer<S>;
 }
 
 /**

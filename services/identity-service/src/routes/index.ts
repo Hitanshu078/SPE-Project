@@ -1,7 +1,12 @@
 import { Router } from 'express';
+import type { UsersService } from '../services/users.service.js';
 import { createAuthRouter, type AuthRouterDependencies } from './auth.routes.js';
+import { createRbacDemoRouter } from './rbac-demo.routes.js';
+import { createUsersRouter } from './users.routes.js';
 
-export type ApiRouterDependencies = AuthRouterDependencies;
+export interface ApiRouterDependencies extends AuthRouterDependencies {
+  usersService: UsersService;
+}
 
 /** Versioned API router, mounted at /api/v1. */
 export function createApiRouter(deps: ApiRouterDependencies): Router {
@@ -14,6 +19,8 @@ export function createApiRouter(deps: ApiRouterDependencies): Router {
   });
 
   router.use('/auth', createAuthRouter(deps));
+  router.use('/users', createUsersRouter(deps));
+  router.use('/rbac-demo', createRbacDemoRouter(deps));
 
   return router;
 }

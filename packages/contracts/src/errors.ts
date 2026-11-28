@@ -26,6 +26,10 @@ export const ErrorCode = {
   REFRESH_TOKEN_REUSED: 'REFRESH_TOKEN_REUSED',
   ACCOUNT_DISABLED: 'ACCOUNT_DISABLED',
 
+  // Authorization (403)
+  /** Authenticated, but the caller's role does not allow this action. */
+  FORBIDDEN: 'FORBIDDEN',
+
   // Identity
   EMAIL_ALREADY_REGISTERED: 'EMAIL_ALREADY_REGISTERED',
 

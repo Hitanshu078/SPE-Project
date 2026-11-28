@@ -83,6 +83,40 @@ export async function updatePasswordHash(db: Db, id: string, passwordHash: strin
   await db.query('UPDATE users SET password_hash = $2 WHERE id = $1', [id, passwordHash]);
 }
 
+export interface ListUsersQuery {
+  limit: number;
+  offset: number;
+  role?: Role;
+}
+
+/**
+ * One page of users, newest first (id breaks ties, so the order is stable across pages), plus
+ * the total number of matches. A single query, using a window function for the count.
+ */
+export async function listUsers(
+  db: Db,
+  query: ListUsersQuery,
+): Promise<{ users: UserRecord[]; total: number }> {
+  const { rows } = await db.query<UserRow & { total: number }>(
+    `SELECT ${USER_COLUMNS}, count(*) OVER ()::int AS total
+     FROM users
+     WHERE ($3::text IS NULL OR role = $3)
+     ORDER BY created_at DESC, id DESC
+     LIMIT $1 OFFSET $2`,
+    [query.limit, query.offset, query.role ?? null],
+  );
+
+  if (rows.length > 0) {
+    return { users: rows.map(toRecord), total: rows[0]?.total ?? 0 };
+  }
+  // Past the last page the window count is unavailable; count separately so `total` stays right.
+  const { rows: countRows } = await db.query<{ total: number }>(
+    'SELECT count(*)::int AS total FROM users WHERE ($1::text IS NULL OR role = $1)',
+    [query.role ?? null],
+  );
+  return { users: [], total: countRows[0]?.total ?? 0 };
+}
+
 export async function existsUserWithRole(db: Db, role: Role): Promise<boolean> {
   const { rows } = await db.query<{ exists: boolean }>(
     'SELECT EXISTS (SELECT 1 FROM users WHERE role = $1) AS exists',

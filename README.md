@@ -3,9 +3,9 @@
 Cloud-native Learning Management System with AI-assisted answer-sheet evaluation.
 CSE 816 (Software Production Engineering) capstone.
 
-> **Status:** Phase 1, Milestone M5 (sessions). The Identity Service supports registration, login,
-> refresh-token rotation with reuse detection, logout and logout-all, and publishes its JWKS.
-> RBAC and the user profile endpoint follow in M6; full documentation arrives in M7.
+> **Status:** Phase 1, Milestone M6 (RBAC). The Identity Service supports registration, login,
+> refresh-token rotation with reuse detection, logout, logout-all, role-based access control and
+> profile endpoints, and publishes its JWKS. Full documentation arrives in M7.
 
 ## Repository layout
 
@@ -69,16 +69,19 @@ Remove-Item Env:BOOTSTRAP_ADMIN_PASSWORD
 It refuses to run when `NODE_ENV=production` or when any admin already exists, and never
 promotes an existing account. It is not part of the production build.
 
-## Auth endpoints (so far)
+## Endpoints
 
-| Method & path                  | Auth           | Purpose                                                       |
-| ------------------------------ | -------------- | ------------------------------------------------------------- |
-| `POST /api/v1/auth/register`   | none           | create a STUDENT account                                      |
-| `POST /api/v1/auth/login`      | none           | access token in the body; refresh token as an HttpOnly cookie |
-| `POST /api/v1/auth/refresh`    | refresh cookie | rotate the refresh token, get a new access token              |
-| `POST /api/v1/auth/logout`     | refresh cookie | end this session                                              |
-| `POST /api/v1/auth/logout-all` | Bearer token   | end every session of the caller                               |
-| `GET /.well-known/jwks.json`   | none           | public signing keys for other services                        |
+| Method & path                  | Auth                           | Purpose                                                       |
+| ------------------------------ | ------------------------------ | ------------------------------------------------------------- |
+| `POST /api/v1/auth/register`   | none                           | create a STUDENT account                                      |
+| `POST /api/v1/auth/login`      | none                           | access token in the body; refresh token as an HttpOnly cookie |
+| `POST /api/v1/auth/refresh`    | refresh cookie                 | rotate the refresh token, get a new access token              |
+| `POST /api/v1/auth/logout`     | refresh cookie                 | end this session                                              |
+| `POST /api/v1/auth/logout-all` | Bearer token                   | end every session of the caller                               |
+| `GET /api/v1/users/me`         | Bearer token                   | the caller's own profile                                      |
+| `GET /api/v1/users`            | Bearer token, ADMIN            | paginated user list (`page`, `pageSize`, `role`)              |
+| `GET /api/v1/rbac-demo/staff`  | Bearer token, ADMIN or FACULTY | RBAC demonstration route                                      |
+| `GET /.well-known/jwks.json`   | none                           | public signing keys for other services                        |
 
 `refresh` and `logout` require `Content-Type: application/json`. The refresh cookie is `Secure` by
 default; set `REFRESH_COOKIE_SECURE=false` only for local HTTP development, otherwise browsers and

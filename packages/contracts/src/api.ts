@@ -23,6 +23,15 @@ export interface ApiFailure {
 
 export type ApiResponse<T> = ApiSuccess<T> | ApiFailure;
 
+/** Pagination metadata for list responses. Pages are 1-based. */
+export interface Pagination {
+  page: number;
+  pageSize: number;
+  /** Total number of matching items across all pages. */
+  total: number;
+  totalPages: number;
+}
+
 /** One entry of `details` for a VALIDATION_ERROR response. */
 export interface ValidationIssue {
   /** Dotted path to the offending field, e.g. "email" or "items.0.name"; "" for the whole body. */

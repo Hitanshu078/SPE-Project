@@ -12,6 +12,7 @@ import { createApiRouter } from './routes/index.js';
 import { createJwksRouter } from './routes/jwks.routes.js';
 import { createAuthService } from './services/auth.service.js';
 import { createTokenService } from './services/token.service.js';
+import { createUsersService } from './services/users.service.js';
 import type { Logger } from './utils/logger.js';
 
 const READINESS_DB_TIMEOUT_MS = 2_000;
@@ -77,7 +78,15 @@ export function createApp(deps: AppDependencies): Express {
     }),
   );
   app.use(createJwksRouter(deps.keyStore));
-  app.use('/api/v1', createApiRouter({ config, authService, accessTokenVerifier }));
+  app.use(
+    '/api/v1',
+    createApiRouter({
+      config,
+      authService,
+      usersService: createUsersService({ pool: deps.pool }),
+      accessTokenVerifier,
+    }),
+  );
 
   app.use(notFoundHandler);
   app.use(createErrorHandler({ exposeInternalErrors: config.nodeEnv === 'development' }));
