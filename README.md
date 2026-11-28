@@ -7,8 +7,10 @@ capstone project.
 > **Status: Phase 1 complete.** The **Identity Service** is implemented, tested and documented:
 > accounts, Argon2id passwords, RS256 access tokens, rotated refresh-token sessions with reuse
 > detection, role-based access control and a JWKS endpoint that lets future services verify tokens
-> locally. Later phases add the Academic, Assessment and Evaluation services, the evaluation
-> worker, the React frontend, and the container, Kubernetes, CI/CD and observability stack.
+> locally. A **React web app** covers it end to end: sign-in, registration, profile, sign out
+> everywhere, and an administrator's user list. Later phases add the Academic, Assessment and
+> Evaluation services, the evaluation worker, their pages, and the container, Kubernetes, CI/CD and
+> observability stack.
 
 - [Technology stack](#technology-stack)
 - [Repository layout](#repository-layout)
@@ -31,6 +33,7 @@ capstone project.
 | Security   | `jose` (RS256 JWT, JWKS), Argon2id (`argon2`), helmet, CORS, express-rate-limit |
 | Validation | Zod 4 (request bodies, queries and environment configuration)                   |
 | Logging    | pino / pino-http (structured JSON, request ids, redaction)                      |
+| Web        | React 19, Vite 8, React Router 7, msw + Testing Library for tests               |
 | Quality    | Vitest, Supertest, ESLint (type-aware), Prettier, npm workspaces                |
 
 ## Repository layout
@@ -46,10 +49,14 @@ packages/
   contracts/            shared API types: envelope, error codes, roles, token claims
   common/               shared runtime: access-token verifier, authenticate, authorizeRoles, AppError
 web/                    React single-page app (Vite, TypeScript); calls the API via relative /api
+  src/api/              typed API client: in-memory access token, refresh, errors
+  src/auth/             session state (AuthProvider) and route guards
+  src/pages/            login, register, profile, admin users, error pages
   src/components/ui/    design kit: Button, TextField, Card, Badge, Banner, Spinner
   src/styles/           design tokens and component styles
+scripts/                repo tooling: check-engines (Node version compatibility of dependencies)
 docs/
-  architecture/         identity-service.md: design, flows, security, operations
+  architecture/         identity-service.md and web-app.md: design, flows, security, operations
   api/                  identity-api.md: endpoint reference and client guide
   decisions/            architecture decision records (ADRs)
 ```
@@ -120,21 +127,25 @@ The Vite dev server forwards `/api/*` to the Identity Service, so the browser ta
 `IDENTITY_SERVICE_URL=http://host:port`. Port 5173 is required (`strictPort`); if another app is
 using it, Vite stops with "Port 5173 is in use" instead of silently picking another port.
 
-> **Web app status:** milestone F0 (scaffold and design kit). The page is a component preview;
-> login, profile and admin pages arrive in F1-F3.
+Sign in, register, view your profile and sign out (here or on all devices); the session survives
+page reloads. Administrators also get **Administration → Users** (`/admin/users`): every account
+with role and status, paginated and filterable by role. Create an admin first with
+`bootstrap:admin` (see below) to see the admin portal. Details:
+[web app architecture](docs/architecture/web-app.md).
 
 ## Development commands
 
 From the repository root:
 
-| Command             | What it does                                                  |
-| ------------------- | ------------------------------------------------------------- |
-| `npm run check`     | format check + lint + typecheck + tests + build (the CI gate) |
-| `npm test`          | run every workspace's tests                                   |
-| `npm run lint`      | ESLint (strict, type-aware); `lint:fix` to auto-fix           |
-| `npm run typecheck` | `tsc --noEmit` in every workspace                             |
-| `npm run format`    | apply Prettier; `format:check` to verify                      |
-| `npm run build`     | compile every workspace to `dist/`, in dependency order       |
+| Command                 | What it does                                                  |
+| ----------------------- | ------------------------------------------------------------- |
+| `npm run check`         | engines + format + lint + typecheck + tests + build (CI gate) |
+| `npm test`              | run every workspace's tests                                   |
+| `npm run lint`          | ESLint (strict, type-aware); `lint:fix` to auto-fix           |
+| `npm run typecheck`     | `tsc --noEmit` in every workspace                             |
+| `npm run format`        | apply Prettier; `format:check` to verify                      |
+| `npm run build`         | compile every workspace to `dist/`, in dependency order       |
+| `npm run check:engines` | fail if a dependency does not support this Node version       |
 
 From `services/identity-service`:
 
@@ -166,6 +177,11 @@ The suite covers password hashing, token signing and verification (including for
 registration, login, refresh rotation and replay detection (including a deterministic row-lock
 test), logout, logout-all, the JWKS contract across processes, health probes, security headers,
 CORS and rate limiting.
+
+The web app's tests (`npm test -w @yoursarthi/web`, no database needed) render the real pages
+against a fake Identity Service at the network level: sign-in, registration, session restore and
+refresh, sign-out notices, route guards and the admin users page. See
+[Testing](docs/architecture/web-app.md#testing) in the web app architecture.
 
 ## Database migrations
 
@@ -258,6 +274,8 @@ curl -s -b cookies.txt -X POST $API/auth/logout -H "$JSON" -d '{}'              
   operations (key rotation, deployment notes) and how new services integrate.
 - [Identity API reference](docs/api/identity-api.md): every endpoint, error codes, and the client
   integration guide for the frontend.
+- [Web app architecture](docs/architecture/web-app.md): routes and guards, session handling,
+  the API client, the admin users page, styling and testing.
 - [Architecture decision records](docs/decisions/README.md): RS256, refresh-token rotation,
-  database per service, authentication/authorization middleware.
+  database per service, authentication/authorization middleware, browser session handling.
 - `docs/BLUEPRINT.md`: the overall project plan for all phases.

@@ -385,6 +385,9 @@ How a browser SPA (the future React frontend) should use this API.
    the login page.
 7. On logout, call `logout` and discard the in-memory access token.
 
+The web app in `web/` follows this guide; see the [web app architecture](../architecture/web-app.md#session-handling)
+and [ADR 0005](../decisions/0005-browser-session-handling.md).
+
 The cookie is `Secure`, so it is sent only over HTTPS (or `http://localhost` in most browsers).
 For local HTTP development the service can run with `REFRESH_COOKIE_SECURE=false`; never use that
 anywhere others can reach.

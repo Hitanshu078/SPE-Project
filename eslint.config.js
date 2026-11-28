@@ -40,7 +40,7 @@ export default defineConfig(
 
   // CLI scripts may print to the terminal.
   {
-    files: ['**/scripts/**/*.ts'],
+    files: ['**/scripts/**/*.ts', 'scripts/**/*.mjs'],
     rules: { 'no-console': 'off' },
   },
 
