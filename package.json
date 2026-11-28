@@ -5,7 +5,8 @@
   "description": "YourSarthi: cloud-native LMS with AI-assisted answer-sheet evaluation (monorepo)",
   "type": "module",
   "workspaces": [
-    "packages/*",
+    "packages/contracts",
+    "packages/common",
     "services/*"
   ],
   "engines": {
@@ -20,7 +21,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test"
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

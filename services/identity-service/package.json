@@ -20,15 +20,18 @@
     "db:rollback": "tsx --conditions=@yoursarthi/source --env-file-if-exists=.env src/db/migrate-cli.ts down",
     "db:migrate:test": "tsx --conditions=@yoursarthi/source --env-file-if-exists=.env src/db/migrate-cli.ts up --test",
     "db:create-migration": "node-pg-migrate create --migrations-dir migrations --migration-file-language sql",
-    "bootstrap:admin": "tsx --conditions=@yoursarthi/source --env-file-if-exists=.env scripts/bootstrap-admin.ts"
+    "bootstrap:admin": "tsx --conditions=@yoursarthi/source --env-file-if-exists=.env scripts/bootstrap-admin.ts",
+    "keys:generate": "tsx --env-file-if-exists=.env scripts/generate-keys.ts"
   },
   "dependencies": {
+    "@yoursarthi/common": "0.1.0",
     "@yoursarthi/contracts": "0.1.0",
     "argon2": "^0.45.2",
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
     "helmet": "^8.3.0",
+    "jose": "^6.2.18",
     "node-pg-migrate": "^9.0.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0",

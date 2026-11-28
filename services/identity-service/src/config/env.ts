@@ -88,6 +88,43 @@ const trustProxy = z
     return z.NEVER;
   });
 
+/** A JWT key id: appears in token headers and the JWKS, so keep it short and URL-safe. */
+const KEY_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const keyId = nonEmpty.regex(
+  KEY_ID_PATTERN,
+  'must be 1-64 characters of A-Z, a-z, 0-9, ".", "_", "-"',
+);
+
+/**
+ * Retired public keys that are still published in the JWKS (verification only) during a key
+ * rotation, so tokens signed before the rotation stay valid until they expire.
+ * Format: "kid=path[,kid=path...]". Empty or unset means none.
+ */
+const previousPublicKeys = z
+  .string()
+  .trim()
+  .default('')
+  .transform((value, ctx) => {
+    const entries: { kid: string; path: string }[] = [];
+    for (const entry of value
+      .split(',')
+      .map((e) => e.trim())
+      .filter(Boolean)) {
+      const separator = entry.indexOf('=');
+      const kid = entry.slice(0, separator).trim();
+      const path = entry.slice(separator + 1).trim();
+      if (separator < 1 || !path || !KEY_ID_PATTERN.test(kid)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `invalid entry "${entry}" (expected kid=path, e.g. identity-key-1=./.keys/old-public.pem)`,
+        });
+        return z.NEVER;
+      }
+      entries.push({ kid, path });
+    }
+    return entries;
+  });
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -103,7 +140,8 @@ const envSchema = z
     JWT_REFRESH_TOKEN_TTL: duration('7d'),
     JWT_PRIVATE_KEY_PATH: nonEmpty,
     JWT_PUBLIC_KEY_PATH: nonEmpty,
-    JWT_KEY_ID: nonEmpty,
+    JWT_KEY_ID: keyId,
+    JWT_PREVIOUS_PUBLIC_KEYS: previousPublicKeys,
 
     CORS_ORIGIN: corsOrigins,
 
@@ -117,7 +155,17 @@ const envSchema = z
   .refine((env) => env.JWT_ACCESS_TOKEN_TTL < env.JWT_REFRESH_TOKEN_TTL, {
     error: 'must be shorter than JWT_REFRESH_TOKEN_TTL',
     path: ['JWT_ACCESS_TOKEN_TTL'],
-  });
+  })
+  .refine(
+    (env) => {
+      const kids = [env.JWT_KEY_ID, ...env.JWT_PREVIOUS_PUBLIC_KEYS.map((k) => k.kid)];
+      return new Set(kids).size === kids.length;
+    },
+    {
+      error: 'key ids must be unique and must differ from JWT_KEY_ID',
+      path: ['JWT_PREVIOUS_PUBLIC_KEYS'],
+    },
+  );
 
 type ParsedEnv = z.infer<typeof envSchema>;
 
@@ -139,6 +187,8 @@ export interface AppConfig {
     privateKeyPath: string;
     publicKeyPath: string;
     keyId: string;
+    /** Retired keys still published in the JWKS for verification during a rotation. */
+    previousPublicKeys: { kid: string; path: string }[];
   };
   corsOrigins: string[];
   /** Value for Express's "trust proxy" setting. */
@@ -182,6 +232,7 @@ export function parseConfig(env: Record<string, string | undefined>): AppConfig 
       privateKeyPath: e.JWT_PRIVATE_KEY_PATH,
       publicKeyPath: e.JWT_PUBLIC_KEY_PATH,
       keyId: e.JWT_KEY_ID,
+      previousPublicKeys: e.JWT_PREVIOUS_PUBLIC_KEYS,
     },
     corsOrigins: e.CORS_ORIGIN,
     trustProxy: e.TRUST_PROXY,

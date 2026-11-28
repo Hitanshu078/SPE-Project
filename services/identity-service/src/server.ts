@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { ConfigError, parseConfig, type AppConfig } from './config/env.js';
 import { createPool, pingDatabase } from './db/pool.js';
+import { KeyStoreError, loadKeyStore, type KeyStore } from './keys/key-store.js';
 import { createLogger } from './utils/logger.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -18,15 +19,37 @@ function loadConfigOrExit(): AppConfig {
   }
 }
 
+/** Missing or invalid signing keys are fatal: the service cannot issue or verify tokens. */
+async function loadKeyStoreOrExit(jwt: AppConfig['jwt']): Promise<KeyStore> {
+  try {
+    return await loadKeyStore(jwt);
+  } catch (error) {
+    if (error instanceof KeyStoreError) {
+      process.stderr.write(`Invalid JWT key configuration: ${error.message}\n`);
+      process.exit(1);
+    }
+    throw error;
+  }
+}
+
 const config = loadConfigOrExit();
+const keyStore = await loadKeyStoreOrExit(config.jwt);
 const logger = createLogger(config);
 const pool = createPool(config.database, logger);
 
 let shuttingDown = false;
-const app = createApp({ config, logger, pool, isShuttingDown: () => shuttingDown });
+const app = createApp({ config, logger, pool, keyStore, isShuttingDown: () => shuttingDown });
 
 const server = app.listen(config.port, () => {
-  logger.info({ port: config.port, env: config.nodeEnv }, 'identity-service listening');
+  logger.info(
+    {
+      port: config.port,
+      env: config.nodeEnv,
+      signingKeyId: keyStore.signingKey.kid,
+      publishedKeyIds: keyStore.jwks.keys.map((k) => k.kid),
+    },
+    'identity-service listening',
+  );
 
   // Informational only: the process keeps running without the database and reports "not ready"
   // through /health/ready until PostgreSQL becomes reachable.

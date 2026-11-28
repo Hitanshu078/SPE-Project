@@ -3,14 +3,16 @@
 Cloud-native Learning Management System with AI-assisted answer-sheet evaluation.
 CSE 816 (Software Production Engineering) capstone.
 
-> **Status:** Phase 1, Milestone M3 (registration). The Identity Service has its schema,
-> migrations, health probes and registration; login and tokens follow. Full documentation arrives in M7.
+> **Status:** Phase 1, Milestone M4 (signing keys and JWKS). The Identity Service has its schema,
+> migrations, health probes, registration, RS256 token signing and a JWKS endpoint; login and
+> sessions follow. Full documentation arrives in M7.
 
 ## Repository layout
 
 ```
 services/identity-service/   Authentication, users, roles, RS256 JWT + JWKS (in progress)
-packages/                    Shared code, added only when genuinely reused (from M2)
+packages/contracts/          Shared API types: response envelope, error codes, roles, token claims
+packages/common/             Shared runtime code: access-token verification via JWKS
 docs/                        Architecture notes, API reference, ADRs
 ```
 
@@ -38,6 +40,7 @@ Percent-encode special characters in the password (`@` becomes `%40`).
 ```bash
 npm install                                   # installs all workspaces
 cp services/identity-service/.env.example services/identity-service/.env   # then edit it
+npm run keys:generate -w @yoursarthi/identity-service   # RSA signing keys into .keys/ (gitignored)
 npm run db:migrate -w @yoursarthi/identity-service
 npm run dev -w @yoursarthi/identity-service   # http://localhost:4001/health/ready
 ```
@@ -83,11 +86,11 @@ migrations are caught immediately.
 
 ## Commands (from the repo root)
 
-| Command             | What it does                                          |
-| ------------------- | ----------------------------------------------------- |
-| `npm run check`     | format check + lint + typecheck + tests (the CI gate) |
-| `npm test`          | run every workspace's tests                           |
-| `npm run lint`      | ESLint (type-aware, strict)                           |
-| `npm run typecheck` | `tsc --noEmit` in every workspace                     |
-| `npm run format`    | apply Prettier                                        |
-| `npm run build`     | compile every workspace to `dist/`                    |
+| Command             | What it does                                                  |
+| ------------------- | ------------------------------------------------------------- |
+| `npm run check`     | format check + lint + typecheck + tests + build (the CI gate) |
+| `npm test`          | run every workspace's tests                                   |
+| `npm run lint`      | ESLint (type-aware, strict)                                   |
+| `npm run typecheck` | `tsc --noEmit` in every workspace                             |
+| `npm run format`    | apply Prettier                                                |
+| `npm run build`     | compile every workspace to `dist/`                            |

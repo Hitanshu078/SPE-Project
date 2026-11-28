@@ -102,6 +102,45 @@ describe('parseConfig', () => {
     expect(() => parseConfig(validEnv({ TRUST_PROXY: value }))).toThrow(/TRUST_PROXY/);
   });
 
+  it('defaults to no previous public keys', () => {
+    expect(parseConfig(validEnv()).jwt.previousPublicKeys).toEqual([]);
+    expect(
+      parseConfig(validEnv({ JWT_PREVIOUS_PUBLIC_KEYS: '  ' })).jwt.previousPublicKeys,
+    ).toEqual([]);
+  });
+
+  it('parses JWT_PREVIOUS_PUBLIC_KEYS as kid=path pairs', () => {
+    const config = parseConfig(
+      validEnv({ JWT_PREVIOUS_PUBLIC_KEYS: 'key-0=./.keys/k0.pem, key-old=/secrets/old.pem' }),
+    );
+    expect(config.jwt.previousPublicKeys).toEqual([
+      { kid: 'key-0', path: './.keys/k0.pem' },
+      { kid: 'key-old', path: '/secrets/old.pem' },
+    ]);
+  });
+
+  it.each(['no-equals-sign', '=./path.pem', 'kid=', 'bad kid=./k.pem'])(
+    'rejects the malformed JWT_PREVIOUS_PUBLIC_KEYS entry %j',
+    (value) => {
+      expect(() => parseConfig(validEnv({ JWT_PREVIOUS_PUBLIC_KEYS: value }))).toThrow(
+        /JWT_PREVIOUS_PUBLIC_KEYS/,
+      );
+    },
+  );
+
+  it('rejects a previous key id that repeats JWT_KEY_ID or another previous key', () => {
+    expect(() =>
+      parseConfig(validEnv({ JWT_KEY_ID: 'k1', JWT_PREVIOUS_PUBLIC_KEYS: 'k1=./old.pem' })),
+    ).toThrow(/key ids must be unique/);
+    expect(() =>
+      parseConfig(validEnv({ JWT_PREVIOUS_PUBLIC_KEYS: 'k0=./a.pem,k0=./b.pem' })),
+    ).toThrow(/key ids must be unique/);
+  });
+
+  it.each(['has space', 'x'.repeat(65), 'key/1'])('rejects the JWT_KEY_ID %j', (kid) => {
+    expect(() => parseConfig(validEnv({ JWT_KEY_ID: kid }))).toThrow(/JWT_KEY_ID/);
+  });
+
   it('explains an unencoded "@" in the database password', () => {
     expect(() =>
       parseConfig(validEnv({ DATABASE_URL: 'postgres://user:p@ss@localhost:5432/db' })),

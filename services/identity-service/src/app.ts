@@ -5,8 +5,10 @@ import type { AppConfig } from './config/env.js';
 import { pingDatabase, type Pool } from './db/pool.js';
 import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { createRequestLogger, REQUEST_ID_HEADER } from './middleware/request-logger.js';
+import type { KeyStore } from './keys/key-store.js';
 import { createHealthRouter } from './routes/health.routes.js';
 import { createApiRouter } from './routes/index.js';
+import { createJwksRouter } from './routes/jwks.routes.js';
 import { createAuthService } from './services/auth.service.js';
 import type { Logger } from './utils/logger.js';
 
@@ -16,6 +18,7 @@ export interface AppDependencies {
   config: AppConfig;
   logger: Logger;
   pool: Pool;
+  keyStore: KeyStore;
   /** Set by server.ts during graceful shutdown; defaults to "never" (e.g. in tests). */
   isShuttingDown?: () => boolean;
 }
@@ -55,6 +58,7 @@ export function createApp(deps: AppDependencies): Express {
       logger,
     }),
   );
+  app.use(createJwksRouter(deps.keyStore));
   app.use(
     '/api/v1',
     createApiRouter({ config, authService: createAuthService({ pool: deps.pool }) }),
