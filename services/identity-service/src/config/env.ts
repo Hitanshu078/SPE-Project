@@ -22,17 +22,31 @@ const duration = (fallback: string) =>
       return seconds;
     });
 
-const postgresUrl = nonEmpty.refine(
-  (value) => {
-    try {
-      const { protocol } = new URL(value);
-      return protocol === 'postgres:' || protocol === 'postgresql:';
-    } catch {
-      return false;
-    }
-  },
-  { error: 'must be a postgres:// or postgresql:// connection URL' },
-);
+/** Validates a PostgreSQL connection URL. Exported for the migration CLI. */
+export const postgresUrl = nonEmpty.superRefine((value, ctx) => {
+  let protocol: string;
+  try {
+    protocol = new URL(value).protocol;
+  } catch {
+    protocol = '';
+  }
+  if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'must be a postgres:// or postgresql:// connection URL',
+    });
+    return;
+  }
+  // "user:p@ss@host" is ambiguous: the client splits at the wrong "@" and tries to resolve part
+  // of the password as a hostname. Special characters in credentials must be percent-encoded.
+  const authority = value.slice(value.indexOf('//') + 2).split('/')[0] ?? '';
+  if (authority.split('@').length > 2) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'contains an unencoded "@" in the credentials; percent-encode it as %40',
+    });
+  }
+});
 
 const corsOrigins = nonEmpty.transform((value, ctx) => {
   const origins = value
@@ -66,6 +80,7 @@ const envSchema = z
     LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
 
     DATABASE_URL: postgresUrl,
+    DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
 
     JWT_ISSUER: nonEmpty,
     JWT_AUDIENCE: nonEmpty,
@@ -90,7 +105,10 @@ export interface AppConfig {
   isProduction: boolean;
   port: number;
   logLevel: ParsedEnv['LOG_LEVEL'];
-  databaseUrl: string;
+  database: {
+    url: string;
+    poolMax: number;
+  };
   jwt: {
     issuer: string;
     audience: string;
@@ -123,7 +141,10 @@ export function parseConfig(env: Record<string, string | undefined>): AppConfig 
     isProduction: e.NODE_ENV === 'production',
     port: e.PORT,
     logLevel: e.LOG_LEVEL,
-    databaseUrl: e.DATABASE_URL,
+    database: {
+      url: e.DATABASE_URL,
+      poolMax: e.DATABASE_POOL_MAX,
+    },
     jwt: {
       issuer: e.JWT_ISSUER,
       audience: e.JWT_AUDIENCE,

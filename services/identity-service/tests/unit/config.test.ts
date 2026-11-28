@@ -73,6 +73,27 @@ describe('parseConfig', () => {
     expect(() => parseConfig(validEnv({ [key]: value }))).toThrow(ConfigError);
   });
 
+  it('exposes database settings with a default pool size', () => {
+    const config = parseConfig(validEnv());
+    expect(config.database).toEqual({
+      url: 'postgres://user:pass@localhost:5432/identity_test_db',
+      poolMax: 10,
+    });
+    expect(parseConfig(validEnv({ DATABASE_POOL_MAX: '25' })).database.poolMax).toBe(25);
+    expect(() => parseConfig(validEnv({ DATABASE_POOL_MAX: '0' }))).toThrow(ConfigError);
+  });
+
+  it('explains an unencoded "@" in the database password', () => {
+    expect(() =>
+      parseConfig(validEnv({ DATABASE_URL: 'postgres://user:p@ss@localhost:5432/db' })),
+    ).toThrow(/unencoded "@".*%40/);
+  });
+
+  it('accepts a percent-encoded "@" in the database password', () => {
+    const url = 'postgres://user:p%40ss@localhost:5432/db';
+    expect(parseConfig(validEnv({ DATABASE_URL: url })).database.url).toBe(url);
+  });
+
   it('rejects an access-token TTL that is not shorter than the refresh-token TTL', () => {
     expect(() =>
       parseConfig(validEnv({ JWT_ACCESS_TOKEN_TTL: '7d', JWT_REFRESH_TOKEN_TTL: '1d' })),

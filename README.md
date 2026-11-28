@@ -3,8 +3,8 @@
 Cloud-native Learning Management System with AI-assisted answer-sheet evaluation.
 CSE 816 (Software Production Engineering) capstone.
 
-> **Status:** Phase 1, Milestone M0 (monorepo foundation). Only the Identity Service skeleton
-> exists so far. Full documentation arrives in M7.
+> **Status:** Phase 1, Milestone M1 (database layer). The Identity Service has its schema,
+> migrations and health probes; authentication endpoints follow. Full documentation arrives in M7.
 
 ## Repository layout
 
@@ -17,15 +17,45 @@ docs/                        Architecture notes, API reference, ADRs
 ## Prerequisites
 
 - Node.js >= 22.12 and npm >= 10
-- PostgreSQL 16+ (needed from M1)
+- PostgreSQL 16+
+
+## Database setup (once)
+
+Each service owns its own database. Create the Identity Service role and databases as a
+PostgreSQL superuser (`psql -U postgres -h localhost`):
+
+```sql
+CREATE ROLE yoursarthi_identity WITH LOGIN PASSWORD 'choose-a-strong-password';
+CREATE DATABASE identity_db      OWNER yoursarthi_identity;
+CREATE DATABASE identity_test_db OWNER yoursarthi_identity;
+```
+
+Then set `DATABASE_URL` and `TEST_DATABASE_URL` in `services/identity-service/.env`.
+Percent-encode special characters in the password (`@` becomes `%40`).
 
 ## Quick start
 
 ```bash
 npm install                                   # installs all workspaces
-cp services/identity-service/.env.example services/identity-service/.env
-npm run dev -w @yoursarthi/identity-service   # http://localhost:4001/health/live
+cp services/identity-service/.env.example services/identity-service/.env   # then edit it
+npm run db:migrate -w @yoursarthi/identity-service
+npm run dev -w @yoursarthi/identity-service   # http://localhost:4001/health/ready
 ```
+
+## Migrations (`services/identity-service`)
+
+Versioned plain-SQL files in `migrations/`, applied with node-pg-migrate. There is no automatic
+schema synchronisation.
+
+| Command                                 | What it does                                  |
+| --------------------------------------- | --------------------------------------------- |
+| `npm run db:migrate`                    | apply all pending migrations (`DATABASE_URL`) |
+| `npm run db:rollback [-- <n>\|all]`     | revert the last migration (or n / all)        |
+| `npm run db:migrate:test`               | migrate `TEST_DATABASE_URL`                   |
+| `npm run db:create-migration -- <name>` | create a new timestamped `.sql` migration     |
+
+The integration test suite reverts and re-applies every migration on each run, so broken down
+migrations are caught immediately.
 
 ## Commands (from the repo root)
 

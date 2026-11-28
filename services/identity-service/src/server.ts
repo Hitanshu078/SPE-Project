@@ -1,5 +1,6 @@
 import { createApp } from './app.js';
 import { ConfigError, parseConfig, type AppConfig } from './config/env.js';
+import { createPool, pingDatabase } from './db/pool.js';
 import { createLogger } from './utils/logger.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -19,10 +20,24 @@ function loadConfigOrExit(): AppConfig {
 
 const config = loadConfigOrExit();
 const logger = createLogger(config);
-const app = createApp({ config, logger });
+const pool = createPool(config.database, logger);
+
+let shuttingDown = false;
+const app = createApp({ config, logger, pool, isShuttingDown: () => shuttingDown });
 
 const server = app.listen(config.port, () => {
   logger.info({ port: config.port, env: config.nodeEnv }, 'identity-service listening');
+
+  // Informational only: the process keeps running without the database and reports "not ready"
+  // through /health/ready until PostgreSQL becomes reachable.
+  pingDatabase(pool, 5_000).then(
+    () => {
+      logger.info('PostgreSQL connection verified');
+    },
+    (error: unknown) => {
+      logger.warn({ err: error }, 'PostgreSQL is not reachable yet; /health/ready will report 503');
+    },
+  );
 });
 
 server.on('error', (error) => {
@@ -30,11 +45,9 @@ server.on('error', (error) => {
   process.exit(1);
 });
 
-let shuttingDown = false;
-
 function shutdown(signal: NodeJS.Signals): void {
   if (shuttingDown) return;
-  shuttingDown = true;
+  shuttingDown = true; // readiness now returns 503
   logger.info({ signal }, 'shutting down gracefully');
 
   const forceExit = setTimeout(() => {
@@ -43,15 +56,23 @@ function shutdown(signal: NodeJS.Signals): void {
   }, SHUTDOWN_TIMEOUT_MS);
   forceExit.unref();
 
-  // Stop accepting new connections and let in-flight requests finish.
-  // Database pool shutdown is added in M1.
-  server.close((error) => {
-    if (error) {
-      logger.error({ err: error }, 'error while closing HTTP server');
-      process.exit(1);
-    }
-    logger.info('shutdown complete');
-    process.exit(0);
+  // 1. Stop accepting connections and let in-flight requests finish.
+  // 2. Only then close the database pool, since those requests may still need it.
+  server.close((closeError) => {
+    pool.end().then(
+      () => {
+        if (closeError) {
+          logger.error({ err: closeError }, 'error while closing HTTP server');
+          process.exit(1);
+        }
+        logger.info('shutdown complete');
+        process.exit(0);
+      },
+      (poolError: unknown) => {
+        logger.error({ err: poolError }, 'error while closing database pool');
+        process.exit(1);
+      },
+    );
   });
 }
 
