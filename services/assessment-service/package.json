@@ -1,0 +1,49 @@
+{
+  "name": "@yoursarthi/assessment-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "YourSarthi Assessment Service: question bank, question papers and the moderation workflow",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "tsx watch --conditions=@yoursarthi/source --env-file-if-exists=.env src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:watch": "vitest",
+    "db:migrate": "tsx --conditions=@yoursarthi/source --env-file-if-exists=.env src/db/migrate-cli.ts up",
+    "db:rollback": "tsx --conditions=@yoursarthi/source --env-file-if-exists=.env src/db/migrate-cli.ts down",
+    "db:migrate:test": "tsx --conditions=@yoursarthi/source --env-file-if-exists=.env src/db/migrate-cli.ts up --test",
+    "db:create-migration": "node-pg-migrate create --migrations-dir migrations --migration-file-language sql"
+  },
+  "dependencies": {
+    "@yoursarthi/common": "0.1.0",
+    "@yoursarthi/contracts": "0.1.0",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "helmet": "^8.3.0",
+    "node-pg-migrate": "^9.0.0",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "@types/supertest": "^7.2.1",
+    "jose": "^6.2.18",
+    "pino-pretty": "^13.2.0",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}
