@@ -56,7 +56,7 @@ export function AppShell() {
                 <NavLink
                   key={to}
                   to={to}
-                  end
+                  end={to === '/'}
                   onClick={closeMenu}
                   className={({ isActive }) =>
                     cx('sidebar__item', isActive && 'sidebar__item--active')

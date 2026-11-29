@@ -3,9 +3,20 @@ import {
   type ApiFailure,
   type ApiSuccess,
   type AuthTokenResponse,
+  type Batch,
+  type BloomLevel,
+  type Difficulty,
   type Pagination,
+  type PaperDetail,
+  type PaperStatus,
+  type PaperSummary,
   type PublicUser,
+  type Question,
+  type RubricCriterion,
   type Role,
+  type Sheet,
+  type SheetDetail,
+  type SheetStatus,
 } from '@yoursarthi/contracts';
 import { createTokenStore, type TokenStore } from '../auth/token-store';
 import { ApiError, ClientErrorCode } from './errors';
@@ -36,6 +47,56 @@ export interface ListUsersParams {
   role?: Role;
 }
 
+export interface QuestionInput {
+  courseCode: string;
+  coCode: string;
+  text: string;
+  maxMarks: number;
+  bloomLevel: BloomLevel;
+  difficulty: Difficulty;
+  modelAnswer: string;
+  rubric: RubricCriterion[];
+}
+
+export interface ListQuestionsParams {
+  page?: number;
+  pageSize?: number;
+  courseCode?: string;
+  coCode?: string;
+  bloomLevel?: BloomLevel;
+  difficulty?: Difficulty;
+  search?: string;
+  mine?: boolean;
+}
+
+export interface ListPapersParams {
+  page?: number;
+  pageSize?: number;
+  status?: PaperStatus;
+  courseCode?: string;
+  mine?: boolean;
+  awaitingMyReview?: boolean;
+}
+
+export interface PaperInput {
+  title: string;
+  courseCode: string;
+  instructions: string;
+  durationMinutes: number | null;
+}
+
+export type ModerationAction = 'submit' | 'approve' | 'request-changes' | 'reject';
+
+/** "?a=1&b=x" from the defined entries of `params`; "" when there are none. */
+function queryString(params: Record<string, string | number | boolean | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  }
+  const qs = query.toString();
+  return qs ? `?${qs}` : '';
+}
+
 /** Refresh shortly before the token actually expires, rather than waiting for a 401. */
 const EXPIRY_MARGIN_MS = 5_000;
 /** Codes after which one refresh-and-retry can succeed. */
@@ -46,9 +107,12 @@ const defaultRefreshLock = <T>(task: () => Promise<T>): Promise<T> =>
   'locks' in navigator ? navigator.locks.request('yoursarthi:auth-refresh', task) : task();
 
 interface SendOptions {
+  /** JSON-serialised, except FormData, which is sent as multipart (the browser sets the boundary). */
   body?: unknown;
   /** Attach the in-memory access token. */
   auth: boolean;
+  /** Return the response body as a Blob (successful responses only; errors are still JSON). */
+  blob?: boolean;
 }
 
 function isEnvelope(value: unknown): value is ApiSuccess<unknown> | ApiFailure {
@@ -67,8 +131,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
 
   /** One HTTP round trip: envelope in, data or ApiError out. */
   async function send<T>(method: string, path: string, opts: SendOptions): Promise<T> {
+    const isForm = opts.body instanceof FormData;
     const headers = new Headers({ Accept: 'application/json' });
-    if (opts.body !== undefined) headers.set('Content-Type', 'application/json');
+    if (opts.body !== undefined && !isForm) headers.set('Content-Type', 'application/json');
     const token = opts.auth ? tokens.get() : null;
     if (token) headers.set('Authorization', `Bearer ${token}`);
 
@@ -79,11 +144,15 @@ export function createApiClient(options: ApiClientOptions = {}) {
         headers,
         // Cookies go only to our own origin (the refresh cookie is scoped to /api/v1/auth).
         credentials: 'same-origin',
-        ...(opts.body !== undefined && { body: JSON.stringify(opts.body) }),
+        ...(opts.body !== undefined && {
+          body: isForm ? (opts.body as FormData) : JSON.stringify(opts.body),
+        }),
       });
     } catch (cause) {
       throw new ApiError(0, ClientErrorCode.NETWORK_ERROR, 'Network request failed', { cause });
     }
+
+    if (opts.blob && response.ok) return (await response.blob()) as T;
 
     let payload: unknown;
     try {
@@ -154,12 +223,17 @@ export function createApiClient(options: ApiClientOptions = {}) {
   }
 
   /** An authenticated call: refreshes up front if the token is about to expire, retries once. */
-  async function authed<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function authed<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    extra: { blob?: boolean } = {},
+  ): Promise<T> {
     const msLeft = tokens.msUntilExpiry();
     if (msLeft !== null && msLeft <= EXPIRY_MARGIN_MS) await refreshSession();
 
     try {
-      return await send<T>(method, path, { body, auth: true });
+      return await send<T>(method, path, { body, auth: true, ...extra });
     } catch (error) {
       if (
         !(error instanceof ApiError) ||
@@ -169,7 +243,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
         throw error;
       }
       await refreshSession();
-      return send<T>(method, path, { body, auth: true }); // exactly one retry
+      return send<T>(method, path, { body, auth: true, ...extra }); // exactly one retry
     }
   }
 
@@ -227,7 +301,138 @@ export function createApiClient(options: ApiClientOptions = {}) {
         );
       },
     },
+
+    /** Assessment Service: question bank, papers and moderation (staff only). */
+    assessment: {
+      listQuestions: (params: ListQuestionsParams = {}) =>
+        authed<{ questions: Question[]; pagination: Pagination }>(
+          'GET',
+          `/assessment/questions${queryString({ ...params })}`,
+        ),
+      getQuestion: (id: string) =>
+        authed<{ question: Question }>('GET', `/assessment/questions/${encodeURIComponent(id)}`),
+      createQuestion: (input: QuestionInput) =>
+        authed<{ question: Question }>('POST', '/assessment/questions', input),
+      updateQuestion: (id: string, input: QuestionInput) =>
+        authed<{ question: Question }>(
+          'PUT',
+          `/assessment/questions/${encodeURIComponent(id)}`,
+          input,
+        ),
+      deleteQuestion: (id: string) =>
+        authed<null>('DELETE', `/assessment/questions/${encodeURIComponent(id)}`),
+
+      listPapers: (params: ListPapersParams = {}) =>
+        authed<{ papers: PaperSummary[]; pagination: Pagination }>(
+          'GET',
+          `/assessment/papers${queryString({ ...params })}`,
+        ),
+      getPaper: (id: string) =>
+        authed<{ paper: PaperDetail }>('GET', `/assessment/papers/${encodeURIComponent(id)}`),
+      createPaper: (input: PaperInput) =>
+        authed<{ paper: PaperDetail }>('POST', '/assessment/papers', input),
+      updatePaper: (id: string, input: Partial<Omit<PaperInput, 'courseCode'>>) =>
+        authed<{ paper: PaperDetail }>(
+          'PATCH',
+          `/assessment/papers/${encodeURIComponent(id)}`,
+          input,
+        ),
+      deletePaper: (id: string) =>
+        authed<null>('DELETE', `/assessment/papers/${encodeURIComponent(id)}`),
+      setPaperQuestions: (id: string, questionIds: string[]) =>
+        authed<{ paper: PaperDetail }>(
+          'PUT',
+          `/assessment/papers/${encodeURIComponent(id)}/questions`,
+          { questionIds },
+        ),
+      moderate: (id: string, action: ModerationAction, comment?: string) =>
+        authed<{ paper: PaperDetail }>(
+          'POST',
+          `/assessment/papers/${encodeURIComponent(id)}/${action}`,
+          comment?.trim() ? { comment: comment.trim() } : {},
+        ),
+    },
+
+    /** Evaluation Service: AI answer-sheet evaluation and faculty review (staff only). */
+    evaluations: {
+      listBatches: (params: { page?: number; pageSize?: number } = {}) =>
+        authed<{ batches: Batch[]; pagination: Pagination }>(
+          'GET',
+          `/evaluations/batches${queryString({ ...params })}`,
+        ),
+      createBatch: (input: { paperId: string; title?: string }) =>
+        authed<{ batch: Batch }>('POST', '/evaluations/batches', input),
+      getBatch: (id: string) =>
+        authed<{ batch: Batch }>('GET', `/evaluations/batches/${encodeURIComponent(id)}`),
+      listSheets: (
+        batchId: string,
+        params: { status?: SheetStatus; page?: number; pageSize?: number } = {},
+      ) =>
+        authed<{ sheets: Sheet[]; pagination: Pagination }>(
+          'GET',
+          `/evaluations/batches/${encodeURIComponent(batchId)}/sheets${queryString({ ...params })}`,
+        ),
+      /** Uploads answer sheets; each file must be named after the student's roll number. */
+      uploadSheets: (batchId: string, files: readonly File[]) => {
+        const form = new FormData();
+        for (const file of files) form.append('files', file, file.name);
+        return authed<UploadResult>(
+          'POST',
+          `/evaluations/batches/${encodeURIComponent(batchId)}/sheets`,
+          form,
+        );
+      },
+      startBatch: (batchId: string) =>
+        authed<{ queued: number }>(
+          'POST',
+          `/evaluations/batches/${encodeURIComponent(batchId)}/start`,
+        ),
+      approveAll: (batchId: string) =>
+        authed<{ approved: number }>(
+          'POST',
+          `/evaluations/batches/${encodeURIComponent(batchId)}/approve-all`,
+        ),
+      getSheet: (id: string) =>
+        authed<{ sheet: SheetDetail }>('GET', `/evaluations/sheets/${encodeURIComponent(id)}`),
+      /** The uploaded file (it needs the access token, so it cannot be a plain link). */
+      getSheetFile: (id: string) =>
+        authed<Blob>('GET', `/evaluations/sheets/${encodeURIComponent(id)}/file`, undefined, {
+          blob: true,
+        }),
+      overrideMarks: (
+        id: string,
+        results: { questionId: string; marksAwarded: number; feedback?: string }[],
+      ) =>
+        authed<{ sheet: SheetDetail }>(
+          'PATCH',
+          `/evaluations/sheets/${encodeURIComponent(id)}/results`,
+          { results },
+        ),
+      approveSheet: (id: string) =>
+        authed<{ sheet: SheetDetail }>(
+          'POST',
+          `/evaluations/sheets/${encodeURIComponent(id)}/approve`,
+        ),
+      rejectSheet: (id: string, comment: string) =>
+        authed<{ sheet: SheetDetail }>(
+          'POST',
+          `/evaluations/sheets/${encodeURIComponent(id)}/reject`,
+          { comment },
+        ),
+      retrySheet: (id: string) =>
+        authed<{ sheet: SheetDetail }>(
+          'POST',
+          `/evaluations/sheets/${encodeURIComponent(id)}/retry`,
+        ),
+      deleteSheet: (id: string) =>
+        authed<null>('DELETE', `/evaluations/sheets/${encodeURIComponent(id)}`),
+    },
   };
+}
+
+export interface UploadResult {
+  accepted: Sheet[];
+  rejected: { filename: string; reason: string }[];
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;

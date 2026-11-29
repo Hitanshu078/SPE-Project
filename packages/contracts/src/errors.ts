@@ -33,12 +33,24 @@ export const ErrorCode = {
   // Identity
   EMAIL_ALREADY_REGISTERED: 'EMAIL_ALREADY_REGISTERED',
 
+  // Domain state (409)
+  /** The action is not allowed in the resource's current state (e.g. approving a draft paper). */
+  INVALID_STATE_TRANSITION: 'INVALID_STATE_TRANSITION',
+  /** The resource is referenced elsewhere and cannot be changed or deleted right now. */
+  RESOURCE_IN_USE: 'RESOURCE_IN_USE',
+  /** A resource with the same natural key already exists (e.g. a second sheet for a roll number). */
+  ALREADY_EXISTS: 'ALREADY_EXISTS',
+  /** Evaluation needs a question paper that has passed moderation. */
+  PAPER_NOT_APPROVED: 'PAPER_NOT_APPROVED',
+
   // Server and availability problems (5xx)
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   SERVICE_NOT_READY: 'SERVICE_NOT_READY',
   SHUTTING_DOWN: 'SHUTTING_DOWN',
   /** Access tokens cannot be verified right now (signing keys unreachable). Retry later. */
   AUTH_UNAVAILABLE: 'AUTH_UNAVAILABLE',
+  /** Another service or infrastructure component this request needs is unreachable. Retry later. */
+  DEPENDENCY_UNAVAILABLE: 'DEPENDENCY_UNAVAILABLE',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

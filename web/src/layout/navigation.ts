@@ -1,4 +1,12 @@
-import { RiTeamLine, RiUser3Line, type RemixiconComponentType } from '@remixicon/react';
+import {
+  RiFileList3Line,
+  RiQuestionAnswerLine,
+  RiRobot2Line,
+  RiShieldCheckLine,
+  RiTeamLine,
+  RiUser3Line,
+  type RemixiconComponentType,
+} from '@remixicon/react';
 import type { Role } from '@yoursarthi/contracts';
 import type { Tone } from '../components/ui';
 
@@ -23,6 +31,40 @@ export const NAVIGATION: NavSection[] = [
   {
     label: 'Account',
     items: [{ to: '/', label: 'My profile', icon: RiUser3Line }],
+  },
+  {
+    label: 'Assessment',
+    items: [
+      {
+        to: '/questions',
+        label: 'Question bank',
+        icon: RiQuestionAnswerLine,
+        roles: ['ADMIN', 'FACULTY'],
+      },
+      {
+        to: '/papers',
+        label: 'Question papers',
+        icon: RiFileList3Line,
+        roles: ['ADMIN', 'FACULTY'],
+      },
+      {
+        to: '/moderation',
+        label: 'Moderation',
+        icon: RiShieldCheckLine,
+        roles: ['ADMIN', 'FACULTY'],
+      },
+    ],
+  },
+  {
+    label: 'Evaluation',
+    items: [
+      {
+        to: '/evaluations',
+        label: 'AI evaluation',
+        icon: RiRobot2Line,
+        roles: ['ADMIN', 'FACULTY'],
+      },
+    ],
   },
   {
     label: 'Administration',

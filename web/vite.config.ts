@@ -8,13 +8,19 @@ import { defineConfig } from 'vitest/config';
  * is no CORS and the HttpOnly refresh cookie (Path=/api/v1/auth) just works.
  */
 const identityServiceUrl = process.env.IDENTITY_SERVICE_URL ?? 'http://localhost:4001';
+const assessmentServiceUrl = process.env.ASSESSMENT_SERVICE_URL ?? 'http://localhost:4002';
+const evaluationServiceUrl = process.env.EVALUATION_SERVICE_URL ?? 'http://localhost:4003';
 
+/**
+ * Path-based routing, like the ingress: the first matching prefix wins, so the specific service
+ * prefixes come before the catch-all /api (the Identity Service). Keep the browser's Host header
+ * (changeOrigin: false), so cookies are stored for the origin the user sees.
+ */
 const apiProxy = {
-  '/api': {
-    target: identityServiceUrl,
-    // Keep the browser's Host header, so cookies are stored for the origin the user sees.
-    changeOrigin: false,
-  },
+  '/api/v1/assessment': { target: assessmentServiceUrl, changeOrigin: false },
+  '/api/v1/evaluations': { target: evaluationServiceUrl, changeOrigin: false },
+  '/socket.io': { target: evaluationServiceUrl, changeOrigin: false, ws: true },
+  '/api': { target: identityServiceUrl, changeOrigin: false },
 };
 
 export default defineConfig({

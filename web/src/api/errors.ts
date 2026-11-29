@@ -64,6 +64,13 @@ const MESSAGES: Record<ApiErrorCode, string> = {
   ACCOUNT_DISABLED: 'This account has been disabled. Please contact an administrator.',
   FORBIDDEN: 'You do not have permission to do that.',
   EMAIL_ALREADY_REGISTERED: 'An account with this email already exists. Try signing in instead.',
+  INVALID_STATE_TRANSITION:
+    'That action is not possible in the current state. Reload and try again.',
+  RESOURCE_IN_USE: 'This item is in use and cannot be changed right now.',
+  ALREADY_EXISTS: 'That already exists.',
+  PAPER_NOT_APPROVED: 'Only approved question papers can be used for evaluation.',
+  DEPENDENCY_UNAVAILABLE:
+    'A required service is temporarily unavailable. Please try again shortly.',
   INTERNAL_ERROR: 'Something went wrong on our side. Please try again.',
   SERVICE_NOT_READY: 'The service is starting up. Please try again in a moment.',
   SHUTTING_DOWN: 'The service is restarting. Please try again in a moment.',

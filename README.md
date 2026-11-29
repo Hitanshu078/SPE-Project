@@ -4,13 +4,23 @@ YourSarthi is a cloud-native Learning Management System with AI-assisted evaluat
 sheets, built as a set of microservices. It is the CSE 816 (Software Production Engineering)
 capstone project.
 
-> **Status: Phase 1 complete.** The **Identity Service** is implemented, tested and documented:
-> accounts, Argon2id passwords, RS256 access tokens, rotated refresh-token sessions with reuse
-> detection, role-based access control and a JWKS endpoint that lets future services verify tokens
-> locally. A **React web app** covers it end to end: sign-in, registration, profile, sign out
-> everywhere, and an administrator's user list. Later phases add the Academic, Assessment and
-> Evaluation services, the evaluation worker, their pages, and the container, Kubernetes, CI/CD and
-> observability stack.
+> **Status: Phase 2.** Three services are implemented and tested:
+>
+> - **Identity Service**: accounts, Argon2id passwords, RS256 access tokens, rotated refresh
+>   tokens with reuse detection, RBAC and a JWKS endpoint other services verify tokens with.
+> - **Assessment Service**: question bank (Bloom level, difficulty, CO, model answer, rubric),
+>   question papers, and a four-eyes moderation workflow that freezes approved papers into
+>   immutable snapshots.
+> - **Evaluation Service**: AI grading of scanned answer sheets with Google **Gemini** (free
+>   tier) or a deterministic mock, through a RabbitMQ work queue with delayed retries, a
+>   dead-letter queue and a transactional outbox; a separately scaled worker (KEDA-ready);
+>   strict validation of AI output; faculty review, override and approval; live progress over
+>   Socket.io.
+>
+> The **React web app** covers sign-in, profile, user administration, the question bank, the
+> paper builder, moderation, and AI evaluation (batches, uploads, live progress, side-by-side
+> review of each sheet with editable marks, approval). Still to come: the Academic and Results
+> services, and the container, Kubernetes, CI/CD and observability stack.
 
 - [Technology stack](#technology-stack)
 - [Repository layout](#repository-layout)
@@ -26,15 +36,20 @@ capstone project.
 
 ## Technology stack
 
-| Area       | Choice                                                                          |
-| ---------- | ------------------------------------------------------------------------------- |
-| Runtime    | Node.js 22, TypeScript 6 (strict, ESM), Express 5                               |
-| Database   | PostgreSQL (one database per service), `pg`, node-pg-migrate (SQL migrations)   |
-| Security   | `jose` (RS256 JWT, JWKS), Argon2id (`argon2`), helmet, CORS, express-rate-limit |
-| Validation | Zod 4 (request bodies, queries and environment configuration)                   |
-| Logging    | pino / pino-http (structured JSON, request ids, redaction)                      |
-| Web        | React 19, Vite 8, React Router 7, msw + Testing Library for tests               |
-| Quality    | Vitest, Supertest, ESLint (type-aware), Prettier, npm workspaces                |
+| Area       | Choice                                                                             |
+| ---------- | ---------------------------------------------------------------------------------- |
+| Runtime    | Node.js 22, TypeScript 6 (strict, ESM), Express 5                                  |
+| Database   | PostgreSQL (one database per service), `pg`, node-pg-migrate (SQL migrations)      |
+| Security   | `jose` (RS256 JWT, JWKS), Argon2id (`argon2`), helmet, CORS, express-rate-limit    |
+| Validation | Zod 4 (request bodies, queries and environment configuration)                      |
+| Logging    | pino / pino-http (structured JSON, request ids, redaction)                         |
+| Messaging  | RabbitMQ (`amqplib` + `amqp-connection-manager`): quorum queue, retry, DLQ, outbox |
+| Storage    | S3 API (`@aws-sdk/client-s3`) against MinIO, SeaweedFS or Garage                   |
+| AI         | Google Gemini (`@google/genai`, `gemini-2.5-flash`, free tier) or a mock provider  |
+| Realtime   | Socket.io (evaluation progress)                                                    |
+| Metrics    | `prom-client` (`/metrics` on every service and on the worker)                      |
+| Web        | React 19, Vite 8, React Router 7, msw + Testing Library for tests                  |
+| Quality    | Vitest, Supertest, ESLint (type-aware), Prettier, npm workspaces                   |
 
 ## Repository layout
 
@@ -45,10 +60,18 @@ services/
     migrations/         versioned SQL migrations
     scripts/            dev tooling: keys:generate, bootstrap:admin
     tests/              unit/ and integration/ (Vitest + Supertest)
+  assessment-service/   question bank, papers, moderation workflow, approved-paper snapshots
+  evaluation-service/   AI answer-sheet evaluation: API (src/server.ts) + queue worker (src/worker.ts)
+    src/llm/            Gemini and mock providers, grading prompt, free-tier rate limiter
+    src/domain/         AI-output validation, upload rules
+    src/queue/          RabbitMQ topology, broker connection, transactional outbox
 packages/
-  contracts/            shared API types: envelope, error codes, roles, token claims
-  common/               shared runtime: access-token verifier, authenticate, authorizeRoles, AppError
+  contracts/            shared API types: envelope, error codes, roles, tokens, assessment, evaluation
+  common/               shared runtime: token verification, auth middleware, errors, validation,
+                        logging, health probes, metrics, PostgreSQL and migration helpers
+infra/docker/           docker-compose support files (PostgreSQL init script, RabbitMQ plugins)
 web/                    React single-page app (Vite, TypeScript); calls the API via relative /api
+  src/pages/assessment/ question bank, paper builder, moderation inbox
   src/api/              typed API client: in-memory access token, refresh, errors
   src/auth/             session state (AuthProvider) and route guards
   src/pages/            login, register, profile, admin users, error pages
@@ -70,6 +93,11 @@ is needed; production builds use their compiled `dist/`.
 - **Node.js ≥ 22.12** and **npm ≥ 10**
 - **PostgreSQL ≥ 16**, running locally (developed against PostgreSQL 18)
 - Git
+- For the Evaluation Service: **RabbitMQ** and an **S3-compatible object store**. The easiest
+  way is Docker: `docker compose up -d` starts PostgreSQL (port 5433), RabbitMQ (5672, UI on 15672) and MinIO (9000, console on 9001). See
+  [Running the Assessment and Evaluation services](#running-the-assessment-and-evaluation-services).
+- Optional: a free **Gemini API key** from <https://aistudio.google.com/apikey> for real AI
+  grading. The mock provider needs none.
 
 ## Local setup
 
@@ -133,6 +161,55 @@ with role and status, paginated and filterable by role. Create an admin first wi
 `bootstrap:admin` (see below) to see the admin portal. Details:
 [web app architecture](docs/architecture/web-app.md).
 
+## Running the Assessment and Evaluation services
+
+**1. Infrastructure.** With Docker installed, from the repository root:
+
+```bash
+cp .env.compose.example .env      # choose passwords
+docker compose up -d              # PostgreSQL :5433, RabbitMQ :5672/:15672, MinIO :9000/:9001
+docker compose ps                 # wait until all three are healthy
+```
+
+On first start, the PostgreSQL container creates one role plus a development and a test
+database per service (`infra/docker/postgres-init`). Without Docker, create them by hand as in
+step 2 of the local setup (`yoursarthi_assessment` owns `assessment_db` and
+`assessment_test_db`; `yoursarthi_evaluation` owns `evaluation_db` and `evaluation_test_db`) and
+point the Evaluation Service at your own RabbitMQ and S3 store.
+
+**2. Assessment Service** (port 4002):
+
+```bash
+cd services/assessment-service
+cp .env.example .env              # database password (and port 5433 when using compose)
+npm run db:migrate
+npm run dev
+```
+
+**3. Evaluation Service** (API on 4003, worker health and metrics on 4013), in two terminals:
+
+```bash
+cd services/evaluation-service
+cp .env.example .env              # database, AMQP_URL and S3_* values (see the root .env)
+npm run db:migrate
+npm run dev                       # the API: batches, uploads, review, Socket.io
+npm run dev:worker                # the worker: grades one sheet at a time from the queue
+```
+
+`LLM_PROVIDER=mock` (the default) grades deterministically with a 4-8 s delay. For real grading
+set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY` in the worker's `.env`, and keep
+`GEMINI_MAX_RPM` times the number of workers under your model's free-tier limit. More workers
+process a batch faster; on Kubernetes, KEDA adds and removes them from the queue depth.
+
+The web dev server routes `/api/v1/assessment` to port 4002, `/api/v1/evaluations` and
+`/socket.io` to 4003, and everything else to the Identity Service. Sign in as FACULTY or ADMIN
+to see **Assessment → Question bank / Question papers / Moderation** and **Evaluation → AI
+evaluation**: create a batch for an approved paper, drop in the scanned sheets (named
+`<rollNo>.pdf`), press **Start evaluation**, watch the statuses change live, then open each
+sheet to compare the scan with the AI's marks, adjust them and approve. For a FACULTY account in
+development, register one and run `UPDATE users SET role = 'FACULTY' WHERE email = '...'` in
+`identity_db`. Moderation needs a second staff account: nobody approves their own paper.
+
 ## Development commands
 
 From the repository root:
@@ -177,6 +254,13 @@ The suite covers password hashing, token signing and verification (including for
 registration, login, refresh rotation and replay detection (including a deterministic row-lock
 test), logout, logout-all, the JWKS contract across processes, health probes, security headers,
 CORS and rate limiting.
+
+The Assessment and Evaluation services follow the same pattern: `npm run test:unit` needs
+nothing, `npm run test:integration` needs the service's `TEST_DATABASE_URL`. The evaluation
+integration tests replace RabbitMQ and object storage with in-memory fakes and use the mock
+LLM, so they need only PostgreSQL. They cover the outbox during a broker outage, idempotent
+redelivery, crash recovery, delayed retries up to the dead-letter queue, AI-output repair,
+review, approval and the published events.
 
 The web app's tests (`npm test -w @yoursarthi/web`, no database needed) render the real pages
 against a fake Identity Service at the network level: sign-in, registration, session restore and
@@ -241,6 +325,11 @@ Full details, request and response examples and error codes are in the
 | `GET /health/live`             | none                           | liveness (process is up)                                      |
 | `GET /health/ready`            | none                           | readiness (PostgreSQL reachable, not shutting down)           |
 
+The Assessment Service (`/api/v1/assessment/*`) and the Evaluation Service
+(`/api/v1/evaluations/*`), both staff only, are documented in the
+[Assessment API](docs/api/assessment-api.md) and [Evaluation API](docs/api/evaluation-api.md)
+references. Every service also serves `/health/live`, `/health/ready` and `/metrics`.
+
 Responses use one envelope: `{ "success": true, "data": …, "message": … }` or
 `{ "success": false, "error": { "code": …, "message": … } }`. `refresh` and `logout` require
 `Content-Type: application/json`.
@@ -276,6 +365,12 @@ curl -s -b cookies.txt -X POST $API/auth/logout -H "$JSON" -d '{}'              
   integration guide for the frontend.
 - [Web app architecture](docs/architecture/web-app.md): routes and guards, session handling,
   the API client, the admin users page, styling and testing.
+- [Assessment Service architecture](docs/architecture/assessment-service.md) and
+  [API](docs/api/assessment-api.md): data model, moderation state machine, snapshots.
+- [Evaluation Service architecture](docs/architecture/evaluation-service.md) and
+  [API](docs/api/evaluation-api.md): queue topology, worker, failure handling, Gemini and the
+  mock provider, AI-output validation, free-tier capacity planning, metrics.
 - [Architecture decision records](docs/decisions/README.md): RS256, refresh-token rotation,
-  database per service, authentication/authorization middleware, browser session handling.
+  database per service, authentication/authorization middleware, browser session handling,
+  transactional outbox, LLM provider and output validation, four-eyes moderation.
 - `docs/BLUEPRINT.md`: the overall project plan for all phases.

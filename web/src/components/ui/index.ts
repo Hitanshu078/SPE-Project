@@ -9,5 +9,11 @@ export {
   type CardProps,
   type Tone,
 } from './Feedback';
+export {
+  SelectField,
+  TextAreaField,
+  type SelectFieldProps,
+  type TextAreaFieldProps,
+} from './Fields';
 export { Spinner, type SpinnerProps } from './Spinner';
 export { TextField, type TextFieldProps } from './TextField';
