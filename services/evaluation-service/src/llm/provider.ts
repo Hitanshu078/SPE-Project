@@ -1,4 +1,4 @@
-import type { PaperSnapshot } from '@yoursarthi/contracts';
+import type { PaperSnapshot, SnapshotQuestion } from '@yoursarthi/contracts';
 
 export interface SheetFile {
   data: Buffer;
@@ -9,6 +9,19 @@ export interface EvaluationRequest {
   sheetId: string;
   snapshot: PaperSnapshot;
   file: SheetFile;
+}
+
+/** Write grading criteria for `questions` (a subset of the paper's) of one batch. */
+export interface RubricRequest {
+  batchId: string;
+  snapshot: PaperSnapshot;
+  questions: SnapshotQuestion[];
+}
+
+/** A second try after invalid output: what the model said, and what was wrong with it. */
+export interface RepairContext {
+  previous: unknown;
+  problems: string[];
 }
 
 export interface LlmUsage {
@@ -33,6 +46,8 @@ export interface LlmProvider {
   evaluate(request: EvaluationRequest): Promise<LlmResponse>;
   /** Asks again, telling the model what was wrong with its previous output. */
   repair(request: EvaluationRequest, previous: unknown, problems: string[]): Promise<LlmResponse>;
+  /** Writes a mark-by-mark rubric for each requested question (text only, no file). */
+  generateRubric(request: RubricRequest, repair?: RepairContext): Promise<LlmResponse>;
 }
 
 /**

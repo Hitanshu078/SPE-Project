@@ -3,6 +3,8 @@ import {
   EVALUATION_RESULT_APPROVED,
   type EvaluationJobMessage,
   type EvaluationResultApprovedEvent,
+  type RubricJobMessage,
+  type RubricScope,
 } from '@yoursarthi/contracts';
 import { withTransaction, type Db, type Logger, type Pool } from '@yoursarthi/common';
 import type { MessagePublisher } from './broker.js';
@@ -37,6 +39,7 @@ export function jobMessage(sheet: {
   mimeType: string;
 }): OutboxMessage {
   const payload: EvaluationJobMessage = {
+    kind: 'sheet',
     jobId: randomUUID(),
     batchId: sheet.batchId,
     sheetId: sheet.id,
@@ -48,6 +51,21 @@ export function jobMessage(sheet: {
     exchange: Topology.jobsExchange,
     routingKey: Topology.jobsRoutingKey,
     messageId: payload.jobId,
+    payload,
+  };
+}
+
+/** The job that writes a batch's rubric; `jobId` is also stored on the batch (rubric_job_id). */
+export function rubricJobMessage(
+  batchId: string,
+  jobId: string,
+  scope: RubricScope,
+): OutboxMessage {
+  const payload: RubricJobMessage = { kind: 'rubric', jobId, batchId, attempt: 1, scope };
+  return {
+    exchange: Topology.jobsExchange,
+    routingKey: Topology.jobsRoutingKey,
+    messageId: jobId,
     payload,
   };
 }

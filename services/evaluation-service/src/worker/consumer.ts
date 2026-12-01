@@ -1,4 +1,4 @@
-import type { EvaluationJobMessage } from '@yoursarthi/contracts';
+import type { EvaluationQueueMessage } from '@yoursarthi/contracts';
 import type { Logger } from '@yoursarthi/common';
 import type { ConsumeMessage } from 'amqplib';
 import { z } from 'zod';
@@ -6,7 +6,8 @@ import type { Broker } from '../queue/broker.js';
 import { Topology } from '../queue/topology.js';
 import type { JobContext, JobDisposition } from './process-job.js';
 
-const jobSchema = z.object({
+const sheetJobSchema = z.object({
+  kind: z.literal('sheet').optional(),
   jobId: z.string().min(1),
   batchId: z.uuid(),
   sheetId: z.uuid(),
@@ -14,6 +15,17 @@ const jobSchema = z.object({
   objectKey: z.string().min(1),
   mimeType: z.string().min(1),
 });
+
+const rubricJobSchema = z.object({
+  kind: z.literal('rubric'),
+  jobId: z.uuid(),
+  batchId: z.uuid(),
+  attempt: z.number().int().positive(),
+  scope: z.enum(['missing', 'all']),
+});
+
+/** Both job kinds share eval.jobs.q; sheet jobs from before rubric jobs existed have no `kind`. */
+const jobSchema = z.union([rubricJobSchema, sheetJobSchema]);
 
 export interface JobConsumer {
   /** Stops taking new jobs, waits for in-flight ones to be acked, then resolves. */
@@ -30,7 +42,7 @@ export async function startJobConsumer(options: {
   broker: Broker;
   concurrency: number;
   logger: Logger;
-  handle: (job: EvaluationJobMessage, context: JobContext) => Promise<JobDisposition>;
+  handle: (job: EvaluationQueueMessage, context: JobContext) => Promise<JobDisposition>;
 }): Promise<JobConsumer> {
   const { broker, logger } = options;
   const inflight = new Set<Promise<void>>();
@@ -38,7 +50,7 @@ export async function startJobConsumer(options: {
 
   const onMessage = (message: ConsumeMessage) => {
     const task = (async () => {
-      let job: EvaluationJobMessage;
+      let job: EvaluationQueueMessage;
       try {
         job = jobSchema.parse(JSON.parse(message.content.toString('utf8')));
       } catch (error) {
@@ -57,7 +69,10 @@ export async function startJobConsumer(options: {
       } catch (error) {
         // Infrastructure failure (e.g. database down) while handling: put the job back. The
         // attempt was counted, so a job that keeps crashing still ends in the DLQ.
-        logger.error({ err: error, sheetId: job.sheetId }, 'job handler failed; requeueing');
+        logger.error(
+          { err: error, batchId: job.batchId, kind: job.kind ?? 'sheet' },
+          'job handler failed; requeueing',
+        );
         await new Promise((r) => setTimeout(r, 2_000));
         broker.channel.nack(message, false, true);
       }

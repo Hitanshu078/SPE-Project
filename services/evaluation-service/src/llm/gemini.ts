@@ -1,12 +1,21 @@
 import { ApiError, GoogleGenAI, type GenerateContentResponse, type Part } from '@google/genai';
 import { aiEvaluationJsonSchema } from '../domain/ai-output.js';
-import { buildEvaluationPrompt, buildRepairPrompt, SYSTEM_INSTRUCTION } from './prompt.js';
+import { aiRubricJsonSchema } from '../domain/rubric.js';
+import {
+  buildEvaluationPrompt,
+  buildRepairPrompt,
+  buildRubricPrompt,
+  RUBRIC_SYSTEM_INSTRUCTION,
+  SYSTEM_INSTRUCTION,
+} from './prompt.js';
 import {
   PermanentError,
   TransientError,
   type EvaluationRequest,
   type LlmProvider,
   type LlmResponse,
+  type RepairContext,
+  type RubricRequest,
 } from './provider.js';
 import { createRateLimiter, type RateLimiter } from './rate-limiter.js';
 
@@ -79,16 +88,12 @@ export function createGeminiProvider(options: GeminiOptions): LlmProvider {
     options.client ?? new GoogleGenAI({ apiKey: options.apiKey }).models;
   const limiter = options.rateLimiter ?? createRateLimiter(options.maxRequestsPerMinute);
 
-  async function call(request: EvaluationRequest, extraText?: string): Promise<LlmResponse> {
-    const parts: Part[] = [
-      { text: buildEvaluationPrompt(request.snapshot) },
-      // PDFs and images go inline (base64). Uploads are capped well below the inline limit.
-      {
-        inlineData: { mimeType: request.file.mimeType, data: request.file.data.toString('base64') },
-      },
-      ...(extraText ? [{ text: extraText }] : []),
-    ];
-
+  /** One rate-limited, time-boxed, JSON-mode request; errors classified for the worker. */
+  async function generate(
+    parts: Part[],
+    systemInstruction: string,
+    responseJsonSchema: unknown,
+  ): Promise<LlmResponse> {
     await limiter.acquire();
     const abort = AbortSignal.timeout(options.timeoutMs);
     try {
@@ -96,10 +101,10 @@ export function createGeminiProvider(options: GeminiOptions): LlmProvider {
         model: options.model,
         contents: [{ role: 'user', parts }],
         config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
+          systemInstruction,
           temperature: 0,
           responseMimeType: 'application/json',
-          responseJsonSchema: aiEvaluationJsonSchema,
+          responseJsonSchema,
           abortSignal: abort,
           httpOptions: { timeout: options.timeoutMs },
         },
@@ -110,10 +115,32 @@ export function createGeminiProvider(options: GeminiOptions): LlmProvider {
     }
   }
 
+  function evaluateSheet(request: EvaluationRequest, extraText?: string): Promise<LlmResponse> {
+    const parts: Part[] = [
+      { text: buildEvaluationPrompt(request.snapshot) },
+      // PDFs and images go inline (base64). Uploads are capped well below the inline limit.
+      {
+        inlineData: { mimeType: request.file.mimeType, data: request.file.data.toString('base64') },
+      },
+      ...(extraText ? [{ text: extraText }] : []),
+    ];
+    return generate(parts, SYSTEM_INSTRUCTION, aiEvaluationJsonSchema);
+  }
+
+  function generateRubric(request: RubricRequest, repair?: RepairContext): Promise<LlmResponse> {
+    const parts: Part[] = [
+      { text: buildRubricPrompt(request.snapshot, request.questions) },
+      ...(repair ? [{ text: buildRepairPrompt(repair.previous, repair.problems) }] : []),
+    ];
+    return generate(parts, RUBRIC_SYSTEM_INSTRUCTION, aiRubricJsonSchema);
+  }
+
   return {
     name: 'gemini',
     model: options.model,
-    evaluate: (request) => call(request),
-    repair: (request, previous, problems) => call(request, buildRepairPrompt(previous, problems)),
+    evaluate: (request) => evaluateSheet(request),
+    repair: (request, previous, problems) =>
+      evaluateSheet(request, buildRepairPrompt(previous, problems)),
+    generateRubric,
   };
 }

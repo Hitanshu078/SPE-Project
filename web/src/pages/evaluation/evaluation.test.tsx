@@ -1,5 +1,5 @@
 import type { PublicUser } from '@yoursarthi/contracts';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { File as NodeFile } from 'node:buffer';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -46,9 +46,9 @@ function setup(path: string) {
   const currentUser = () => identity.state.current;
   const assessment = createFakeAssessment({ currentUser });
   const evaluation = createFakeEvaluation({ currentUser });
-  const render_ = () => {
+  const render_ = (at = path) => {
     server.use(...evaluation.handlers, ...assessment.handlers, ...identity.handlers);
-    const router = createMemoryRouter(routes, { initialEntries: [path] });
+    const router = createMemoryRouter(routes, { initialEntries: [at] });
     render(
       <AuthProvider>
         <RouterProvider router={router} />
@@ -193,6 +193,81 @@ describe('batch page', () => {
     });
     expect(within(row).getByText('Evaluated')).toBeInTheDocument();
     expect(within(row).getByText('7.5 / 10')).toBeInTheDocument();
+  });
+});
+
+describe('marking rubric', () => {
+  it('blocks the start while the AI is writing the rubric', async () => {
+    const t = setup('');
+    const batch = t.evaluation.addBatch({ rubricStatus: 'GENERATING' });
+    t.evaluation.addSheet(batch.id);
+    t.render(`/evaluations/${batch.id}`);
+
+    expect(await screen.findByText(/Writing the rubric/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Start evaluation/ })).toBeDisabled();
+    expect(
+      screen.getByText('Evaluation can start once the marking rubric below is ready.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Regenerate all' })).toBeDisabled();
+  });
+
+  it('shows where each criterion came from and saves faculty edits', async () => {
+    const t = setup('');
+    const batch = t.evaluation.addBatch();
+    t.render(`/evaluations/${batch.id}`);
+
+    expect(await screen.findByText('Explains canary')).toBeInTheDocument();
+    expect(screen.getByText('From the paper')).toBeInTheDocument();
+    expect(screen.getByText('AI generated')).toBeInTheDocument();
+
+    await t.user.click(screen.getByRole('button', { name: 'Edit the rubric of question 2' }));
+    const save = screen.getByRole('button', { name: 'Save criteria' });
+    await t.user.clear(screen.getByLabelText('Marks for criterion 2'));
+    await t.user.type(screen.getByLabelText('Marks for criterion 2'), '2');
+    expect(screen.getByText(/add up to 5 of 6 marks/)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+
+    await t.user.click(screen.getByRole('button', { name: 'Add criterion' }));
+    await t.user.type(screen.getByLabelText('Criterion 3'), 'Mentions rollback');
+    await t.user.type(screen.getByLabelText('Marks for criterion 3'), '1');
+    await t.user.click(save);
+
+    expect(await screen.findByText('Mentions rollback')).toBeInTheDocument();
+    expect(screen.getByText('Edited by you')).toBeInTheDocument();
+    expect(t.evaluation.state.requests.find((r) => r.method === 'PUT')?.body).toEqual({
+      questions: [
+        {
+          questionId: '30000000-0000-4000-8000-000000000002',
+          criteria: [
+            { criterion: 'Explains blue-green', marks: 3 },
+            { criterion: 'Explains canary', marks: 2 },
+            { criterion: 'Mentions rollback', marks: 1 },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('asks the AI to regenerate, and locks the rubric once grading has started', async () => {
+    const t = setup('');
+    const batch = t.evaluation.addBatch();
+    t.render(`/evaluations/${batch.id}`);
+
+    await t.user.click(await screen.findByRole('button', { name: 'Regenerate all' }));
+    expect(await screen.findByText(/Writing the rubric/)).toBeInTheDocument();
+    expect(
+      t.evaluation.state.requests.find((r) => r.path.endsWith('/rubric/generate'))?.body,
+    ).toEqual({ scope: 'all' });
+
+    const locked = t.evaluation.addBatch({ title: 'Graded batch' });
+    t.evaluation.addSheet(locked.id, { status: 'EVALUATED' });
+    cleanup();
+    t.render(`/evaluations/${locked.id}`);
+    expect(await screen.findByText('Locked')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Regenerate all' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Edit the rubric of question/ }),
+    ).not.toBeInTheDocument();
   });
 });
 

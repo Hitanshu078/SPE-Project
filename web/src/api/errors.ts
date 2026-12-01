@@ -69,6 +69,9 @@ const MESSAGES: Record<ApiErrorCode, string> = {
   RESOURCE_IN_USE: 'This item is in use and cannot be changed right now.',
   ALREADY_EXISTS: 'That already exists.',
   PAPER_NOT_APPROVED: 'Only approved question papers can be used for evaluation.',
+  RUBRIC_NOT_READY:
+    'The rubric is not ready yet. Wait for it to be generated, or write it, before starting.',
+  RUBRIC_LOCKED: 'Grading has started, so the rubric can no longer change.',
   DEPENDENCY_UNAVAILABLE:
     'A required service is temporarily unavailable. Please try again shortly.',
   INTERNAL_ERROR: 'Something went wrong on our side. Please try again.',

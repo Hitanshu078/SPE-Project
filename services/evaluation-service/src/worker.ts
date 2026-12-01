@@ -1,7 +1,7 @@
 /**
- * Evaluation worker: consumes eval.jobs.q and grades one answer sheet per job. Same image as the
- * API, different command (`node dist/worker.js`), its own Deployment, scaled 0..N by KEDA on the
- * queue depth. Serves /health/* and /metrics on WORKER_HEALTH_PORT (no public Service).
+ * Evaluation worker: consumes eval.jobs.q, where each job either writes one batch's rubric or
+ * grades one answer sheet. Same image as the API, different command (`node dist/worker.js`), its
+ * own Deployment, scaled 0..N by KEDA on the queue depth. Serves /health/* and /metrics on WORKER_HEALTH_PORT (no public Service).
  */
 import { createServer } from 'node:http';
 import { createLogger, createPool, loadConfigOrExit, pingDatabase } from '@yoursarthi/common';
@@ -11,7 +11,8 @@ import { createEvaluationMetrics } from './metrics.js';
 import { createBroker } from './queue/broker.js';
 import { createS3ObjectStore } from './storage/object-store.js';
 import { startJobConsumer, type JobConsumer } from './worker/consumer.js';
-import { processJob } from './worker/process-job.js';
+import { processJob, type ProcessJobDependencies } from './worker/process-job.js';
+import { processRubricJob } from './worker/process-rubric-job.js';
 
 const config = loadConfigOrExit(() => parseConfig(process.env, 'worker'));
 const logger = createLogger({
@@ -75,25 +76,24 @@ pingDatabase(pool, 5_000).catch((error: unknown) => {
   logger.warn({ err: error }, 'PostgreSQL is not reachable yet');
 });
 
+const jobDeps: ProcessJobDependencies = {
+  pool,
+  store,
+  llm,
+  publisher: broker,
+  logger,
+  metrics,
+  maxAttempts: config.amqp.maxAttempts,
+  minConfidence: config.llm.minConfidence,
+};
+
+// One queue, two kinds of job: a batch's rubric (written once, before grading) and its sheets.
 state.consumer = await startJobConsumer({
   broker,
   concurrency: config.worker.concurrency,
   logger,
   handle: (job, context) =>
-    processJob(
-      {
-        pool,
-        store,
-        llm,
-        publisher: broker,
-        logger,
-        metrics,
-        maxAttempts: config.amqp.maxAttempts,
-        minConfidence: config.llm.minConfidence,
-      },
-      job,
-      context,
-    ),
+    job.kind === 'rubric' ? processRubricJob(jobDeps, job) : processJob(jobDeps, job, context),
 });
 
 /**

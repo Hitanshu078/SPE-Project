@@ -18,6 +18,7 @@ export interface EvaluationMetrics extends ServiceMetrics {
   llmDuration: Histogram<'provider' | 'model'>;
   llmTokens: Counter<'provider' | 'model' | 'direction'>;
   validationFailures: Counter<'reason'>;
+  rubricJobs: Counter<'status'>;
 }
 
 export function createEvaluationMetrics(
@@ -69,6 +70,12 @@ export function createEvaluationMetrics(
       name: 'evaluation_validation_failures_total',
       help: 'AI outputs rejected by validation, by reason',
       labelNames: ['reason'],
+      registers,
+    }),
+    rubricJobs: new Counter({
+      name: 'evaluation_rubric_jobs_total',
+      help: 'Rubric generation jobs by outcome (ready, partial, failed, retried, skipped)',
+      labelNames: ['status'],
       registers,
     }),
   };

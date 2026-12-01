@@ -21,6 +21,7 @@ import { ErrorCode, Role, SheetStatus } from '@yoursarthi/contracts';
 import { Router, type Request, type RequestHandler } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
+import { MAX_CRITERIA, MAX_CRITERION_LENGTH } from '../domain/rubric.js';
 import type { Actor, EvaluationService, UploadedFile } from '../services/evaluation.service.js';
 
 export interface EvaluationRouterDependencies {
@@ -50,6 +51,35 @@ const listSheetsQuery = z.strictObject({
 const createBatchBody = z.strictObject({
   paperId: z.uuid({ error: 'must be a paper id' }),
   title: z.string().trim().min(1).max(200).optional(),
+  /** Default true: the AI writes criteria for questions the paper's rubric does not cover. */
+  generateRubric: z.boolean().optional(),
+});
+const generateRubricBody = z.strictObject({
+  scope: z.enum(['missing', 'all']).default('missing'),
+});
+const updateRubricBody = z.strictObject({
+  questions: z
+    .array(
+      z.strictObject({
+        questionId: z.uuid(),
+        // Totals, grid and count are checked against the paper in the service.
+        criteria: z
+          .array(
+            z.strictObject({
+              criterion: z.string().trim().min(1, 'is required').max(MAX_CRITERION_LENGTH),
+              marks: z.number({ error: 'must be a number' }),
+            }),
+          )
+          .min(1, 'add at least one criterion')
+          .max(MAX_CRITERIA),
+      }),
+    )
+    .min(1, 'change at least one question')
+    .max(100)
+    .refine(
+      (q) => new Set(q.map((x) => x.questionId)).size === q.length,
+      'each question at most once',
+    ),
 });
 const marks = z
   .number({ error: 'must be a number' })
@@ -197,6 +227,37 @@ export function createEvaluationRouter(deps: EvaluationRouterDependencies): Rout
   router.post('/batches/:id/start', async (req, res) => {
     const result = await evaluation.startBatch(actorOf(req), uuidParam(req.params.id, 'Batch'));
     sendSuccess(res, 202, result, `${result.queued} sheet(s) queued for evaluation`);
+  });
+
+  // ── Rubric (generated before grading; editable until grading starts) ─────────
+
+  router.get('/batches/:id/rubric', async (req, res) => {
+    sendSuccess(res, 200, {
+      rubric: await evaluation.getRubric(actorOf(req), uuidParam(req.params.id, 'Batch')),
+    });
+  });
+
+  router.post(
+    '/batches/:id/rubric/generate',
+    validateBody(generateRubricBody),
+    async (req, res) => {
+      const { scope } = validatedBody(req.body, generateRubricBody);
+      const rubric = await evaluation.generateRubric(
+        actorOf(req),
+        uuidParam(req.params.id, 'Batch'),
+        scope,
+      );
+      sendSuccess(res, 202, { rubric }, 'Rubric generation queued');
+    },
+  );
+
+  router.put('/batches/:id/rubric', validateBody(updateRubricBody), async (req, res) => {
+    const rubric = await evaluation.updateRubric(
+      actorOf(req),
+      uuidParam(req.params.id, 'Batch'),
+      validatedBody(req.body, updateRubricBody).questions,
+    );
+    sendSuccess(res, 200, { rubric }, 'Rubric saved');
   });
 
   router.post('/batches/:id/approve-all', async (req, res) => {
