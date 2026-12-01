@@ -47,13 +47,22 @@ function workerDeps(llm: LlmProvider = instantMock()): ProcessJobDependencies {
   };
 }
 
-async function createBatch(user = faculty) {
+/**
+ * Creates a batch. The sheet-flow tests skip rubric generation (the batch is READY at once);
+ * the rubric tests below pass `generateRubric: true` (the default of the API).
+ */
+async function createBatch(
+  user = faculty,
+  body: Record<string, unknown> = { generateRubric: false },
+) {
   const res = await request(app())
     .post(`${API}/batches`)
     .set(user.auth)
-    .send({ paperId: PAPER_ID })
+    .send({ paperId: PAPER_ID, ...body })
     .expect(201);
-  return data<{ batch: { id: string; totalMarks: number } }>(res).batch;
+  return data<{
+    batch: { id: string; totalMarks: number; rubricStatus: string; rubricError: string | null };
+  }>(res).batch;
 }
 const app = () => ctx.app;
 

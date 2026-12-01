@@ -67,8 +67,9 @@ async function publishProgress(
   }
 }
 
-async function callLlm(
-  deps: ProcessJobDependencies,
+/** Runs one LLM call with request, latency and token metrics. */
+export async function callLlm(
+  deps: Pick<ProcessJobDependencies, 'llm' | 'metrics'>,
   call: () => Promise<LlmResponse>,
 ): Promise<LlmResponse> {
   const { name: provider, model } = deps.llm;

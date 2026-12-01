@@ -42,6 +42,10 @@ export const ErrorCode = {
   ALREADY_EXISTS: 'ALREADY_EXISTS',
   /** Evaluation needs a question paper that has passed moderation. */
   PAPER_NOT_APPROVED: 'PAPER_NOT_APPROVED',
+  /** Sheets cannot be graded until the batch's rubric has been generated (or written). */
+  RUBRIC_NOT_READY: 'RUBRIC_NOT_READY',
+  /** The rubric cannot change once grading has started (every sheet must use the same one). */
+  RUBRIC_LOCKED: 'RUBRIC_LOCKED',
 
   // Server and availability problems (5xx)
   INTERNAL_ERROR: 'INTERNAL_ERROR',

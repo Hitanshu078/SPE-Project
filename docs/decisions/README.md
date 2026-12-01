@@ -13,3 +13,4 @@ An accepted ADR is not edited to change its meaning; a later ADR supersedes it i
 | [0006](0006-transactional-outbox.md)               | Transactional outbox for evaluation jobs and domain events                 | Accepted |
 | [0007](0007-llm-provider-and-output-validation.md) | Pluggable LLM provider (Gemini free tier + mock), strict output validation | Accepted |
 | [0008](0008-paper-moderation-and-snapshots.md)     | Four-eyes paper moderation and immutable paper snapshots                   | Accepted |
+| [0009](0009-rubric-first-grading.md)               | Rubric-first grading: AI-written, faculty-checked rubric per batch         | Accepted |

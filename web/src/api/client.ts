@@ -4,6 +4,7 @@ import {
   type ApiSuccess,
   type AuthTokenResponse,
   type Batch,
+  type BatchRubric,
   type BloomLevel,
   type Difficulty,
   type Pagination,
@@ -13,6 +14,7 @@ import {
   type PublicUser,
   type Question,
   type RubricCriterion,
+  type RubricScope,
   type Role,
   type Sheet,
   type SheetDetail,
@@ -360,7 +362,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
           'GET',
           `/evaluations/batches${queryString({ ...params })}`,
         ),
-      createBatch: (input: { paperId: string; title?: string }) =>
+      createBatch: (input: { paperId: string; title?: string; generateRubric?: boolean }) =>
         authed<{ batch: Batch }>('POST', '/evaluations/batches', input),
       getBatch: (id: string) =>
         authed<{ batch: Batch }>('GET', `/evaluations/batches/${encodeURIComponent(id)}`),
@@ -386,6 +388,27 @@ export function createApiClient(options: ApiClientOptions = {}) {
         authed<{ queued: number }>(
           'POST',
           `/evaluations/batches/${encodeURIComponent(batchId)}/start`,
+        ),
+      /** The rubric the batch's sheets are graded against (generated first, then editable). */
+      getRubric: (batchId: string) =>
+        authed<{ rubric: BatchRubric }>(
+          'GET',
+          `/evaluations/batches/${encodeURIComponent(batchId)}/rubric`,
+        ),
+      generateRubric: (batchId: string, scope: RubricScope = 'missing') =>
+        authed<{ rubric: BatchRubric }>(
+          'POST',
+          `/evaluations/batches/${encodeURIComponent(batchId)}/rubric/generate`,
+          { scope },
+        ),
+      updateRubric: (
+        batchId: string,
+        questions: { questionId: string; criteria: RubricCriterion[] }[],
+      ) =>
+        authed<{ rubric: BatchRubric }>(
+          'PUT',
+          `/evaluations/batches/${encodeURIComponent(batchId)}/rubric`,
+          { questions },
         ),
       approveAll: (batchId: string) =>
         authed<{ approved: number }>(

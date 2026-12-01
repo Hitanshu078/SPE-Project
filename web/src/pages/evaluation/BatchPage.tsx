@@ -14,6 +14,7 @@ import { useAuth } from '../../auth/AuthProvider';
 import { Badge, Banner, Button, Card, Spinner } from '../../components/ui';
 import { LoadError, marksText, PaginationBar, useLoad } from '../assessment/shared';
 import { useBatchProgress } from './progress';
+import { RubricCard } from './RubricCard';
 import {
   activeCount,
   countsSummary,
@@ -187,7 +188,9 @@ function BatchView({ batch, reloadBatch }: { batch: Batch; reloadBatch: () => vo
             variant="primary"
             icon={RiPlayLine}
             loading={busy === 'start'}
-            disabled={busy !== null || batch.counts.UPLOADED === 0}
+            disabled={
+              busy !== null || batch.counts.UPLOADED === 0 || batch.rubricStatus !== 'READY'
+            }
             onClick={() =>
               void act('start', async () => {
                 const { queued } = await api.evaluations.startBatch(batch.id);
@@ -212,6 +215,13 @@ function BatchView({ batch, reloadBatch }: { batch: Batch; reloadBatch: () => vo
             Approve all evaluated{batch.counts.EVALUATED > 0 ? ` (${batch.counts.EVALUATED})` : ''}
           </Button>
         </div>
+        {batch.rubricStatus !== 'READY' && batch.counts.UPLOADED > 0 && (
+          <p className="field__hint">
+            {batch.rubricStatus === 'GENERATING'
+              ? 'Evaluation can start once the marking rubric below is ready.'
+              : 'Fix the marking rubric below before starting the evaluation.'}
+          </p>
+        )}
         {batch.counts.NEEDS_REVIEW > 0 && (
           <p className="field__hint">
             Sheets that need review are never approved in bulk: open each one and check the marks.
@@ -221,6 +231,8 @@ function BatchView({ batch, reloadBatch }: { batch: Batch; reloadBatch: () => vo
 
       {error !== null && <Banner tone="error">{describeError(error)}</Banner>}
       {notice && <Banner tone="success">{notice}</Banner>}
+
+      <RubricCard batchId={batch.id} rubricStatus={batch.rubricStatus} onChanged={reloadBatch} />
 
       {open && <UploadCard batchId={batch.id} onUploaded={reloadAll} />}
 

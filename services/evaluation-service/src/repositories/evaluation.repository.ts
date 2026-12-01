@@ -1,5 +1,6 @@
 import {
   SheetStatus,
+  type RubricStatus,
   type Batch,
   type BatchStatus,
   type PaperSnapshot,
@@ -11,6 +12,7 @@ import {
 } from '@yoursarthi/contracts';
 import { toNumber, type Db } from '@yoursarthi/common';
 import type { ResultDraft } from '../domain/ai-output.js';
+import { applyRubric, type StoredRubricEntry } from '../domain/rubric.js';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -24,13 +26,16 @@ interface BatchRow {
   total_marks: string;
   question_count: number;
   status: BatchStatus;
+  rubric_status: RubricStatus;
+  rubric_error: string | null;
   created_by: string;
   created_at: Date;
   updated_at: Date;
 }
 
 const BATCH_COLUMNS =
-  'b.id, b.paper_id, b.title, b.course_code, b.total_marks, b.question_count, b.status, b.created_by, b.created_at, b.updated_at';
+  'b.id, b.paper_id, b.title, b.course_code, b.total_marks, b.question_count, b.status, ' +
+  'b.rubric_status, b.rubric_error, b.created_by, b.created_at, b.updated_at';
 
 export function emptyCounts(): SheetCounts {
   const counts = { total: 0 } as SheetCounts;
@@ -64,6 +69,8 @@ function toBatch(row: BatchRow, counts: SheetCounts): Batch {
     totalMarks: Number(row.total_marks),
     questionCount: row.question_count,
     status: row.status,
+    rubricStatus: row.rubric_status,
+    rubricError: row.rubric_error,
     createdBy: row.created_by,
     counts,
     createdAt: row.created_at.toISOString(),
@@ -71,13 +78,20 @@ function toBatch(row: BatchRow, counts: SheetCounts): Batch {
   };
 }
 
+/**
+ * Inserts a batch. With a `rubricJobId` its rubric starts GENERATING (the caller enqueues the
+ * job in the same transaction); without one it is READY at once (paper rubric or model answer).
+ */
 export async function insertBatch(
   db: Db,
-  input: { title: string; snapshot: PaperSnapshot; createdBy: string },
+  input: { title: string; snapshot: PaperSnapshot; createdBy: string; rubricJobId: string | null },
 ): Promise<string> {
   const { rows } = await db.query<{ id: string }>(
-    `INSERT INTO batches (paper_id, title, course_code, paper_snapshot, total_marks, question_count, created_by)
-     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7) RETURNING id`,
+    `INSERT INTO batches (paper_id, title, course_code, paper_snapshot, total_marks, question_count,
+                          created_by, rubric_status, rubric_job_id)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7,
+             CASE WHEN $8::uuid IS NULL THEN 'READY' ELSE 'GENERATING' END, $8::uuid)
+     RETURNING id`,
     [
       input.snapshot.paperId,
       input.title,
@@ -86,6 +100,7 @@ export async function insertBatch(
       input.snapshot.totalMarks,
       input.snapshot.questions.length,
       input.createdBy,
+      input.rubricJobId,
     ],
   );
   const id = rows[0]?.id;
@@ -107,12 +122,162 @@ export async function findBatch(
   return toBatch(row, (await countsFor(db, [id])).get(id) ?? emptyCounts());
 }
 
+/**
+ * The paper as this batch grades it: the frozen snapshot, with each question carrying its
+ * effective rubric (the batch's own criteria, else the moderated paper's).
+ */
 export async function findBatchSnapshot(db: Db, id: string): Promise<PaperSnapshot | null> {
-  const { rows } = await db.query<{ paper_snapshot: PaperSnapshot }>(
-    'SELECT paper_snapshot FROM batches WHERE id = $1',
+  const { rows } = await db.query<{ paper_snapshot: PaperSnapshot; rubric: StoredRubricEntry[] }>(
+    'SELECT paper_snapshot, rubric FROM batches WHERE id = $1',
     [id],
   );
-  return rows[0]?.paper_snapshot ?? null;
+  const row = rows[0];
+  return row ? applyRubric(row.paper_snapshot, row.rubric) : null;
+}
+
+// ── Rubric ───────────────────────────────────────────────────────────────────
+
+export interface BatchRubricRecord {
+  batchId: string;
+  createdBy: string;
+  /** The snapshot as approved, WITHOUT the batch's criteria applied. */
+  snapshot: PaperSnapshot;
+  stored: StoredRubricEntry[];
+  status: RubricStatus;
+  error: string | null;
+  jobId: string | null;
+  attempts: number;
+  generatedBy: string | null;
+  updatedAt: string | null;
+  /** True once any sheet has left UPLOADED: grading has started, the rubric is frozen. */
+  locked: boolean;
+}
+
+interface RubricRow {
+  id: string;
+  created_by: string;
+  paper_snapshot: PaperSnapshot;
+  rubric: StoredRubricEntry[];
+  rubric_status: RubricStatus;
+  rubric_error: string | null;
+  rubric_job_id: string | null;
+  rubric_attempts: number;
+  rubric_generated_by: string | null;
+  rubric_updated_at: Date | null;
+  locked?: boolean;
+}
+
+const RUBRIC_COLUMNS =
+  'b.id, b.created_by, b.paper_snapshot, b.rubric, b.rubric_status, b.rubric_error, ' +
+  'b.rubric_job_id, b.rubric_attempts, b.rubric_generated_by, b.rubric_updated_at';
+
+function toRubricRecord(row: RubricRow): BatchRubricRecord {
+  return {
+    batchId: row.id,
+    createdBy: row.created_by,
+    snapshot: row.paper_snapshot,
+    stored: row.rubric,
+    status: row.rubric_status,
+    error: row.rubric_error,
+    jobId: row.rubric_job_id,
+    attempts: row.rubric_attempts,
+    generatedBy: row.rubric_generated_by,
+    updatedAt: iso(row.rubric_updated_at),
+    locked: row.locked === true,
+  };
+}
+
+export async function findBatchRubric(
+  db: Db,
+  id: string,
+  options: { forUpdate?: boolean } = {},
+): Promise<BatchRubricRecord | null> {
+  const { rows } = await db.query<RubricRow>(
+    `SELECT ${RUBRIC_COLUMNS},
+            EXISTS (SELECT 1 FROM sheets s WHERE s.batch_id = b.id AND s.status <> 'UPLOADED') AS locked
+     FROM batches b WHERE b.id = $1${options.forUpdate ? ' FOR UPDATE OF b' : ''}`,
+    [id],
+  );
+  return rows[0] ? toRubricRecord(rows[0]) : null;
+}
+
+/** (Re)starts generation: a new job id supersedes any request still in flight. */
+export async function requestRubricGeneration(
+  db: Db,
+  batchId: string,
+  jobId: string,
+): Promise<void> {
+  await db.query(
+    `UPDATE batches SET rubric_status = 'GENERATING', rubric_job_id = $2, rubric_attempts = 0,
+       rubric_error = NULL
+     WHERE id = $1`,
+    [batchId, jobId],
+  );
+}
+
+/** Faculty's edit: stored as is, READY, and any generation in flight is superseded. */
+export async function saveFacultyRubric(
+  db: Db,
+  batchId: string,
+  rubric: StoredRubricEntry[],
+): Promise<void> {
+  await db.query(
+    `UPDATE batches SET rubric = $2::jsonb, rubric_status = 'READY', rubric_error = NULL,
+       rubric_job_id = NULL, rubric_updated_at = now()
+     WHERE id = $1`,
+    [batchId, JSON.stringify(rubric)],
+  );
+}
+
+/**
+ * Worker: claims a rubric job, counting the attempt. Returns null unless the batch is still
+ * GENERATING for exactly this job (duplicate delivery, superseded or cancelled request).
+ */
+export async function claimRubricJob(
+  db: Db,
+  batchId: string,
+  jobId: string,
+): Promise<BatchRubricRecord | null> {
+  const { rows } = await db.query<RubricRow>(
+    `UPDATE batches AS b SET rubric_attempts = rubric_attempts + 1
+     WHERE b.id = $1 AND b.rubric_status = 'GENERATING' AND b.rubric_job_id = $2
+     RETURNING ${RUBRIC_COLUMNS}`,
+    [batchId, jobId],
+  );
+  return rows[0] ? toRubricRecord(rows[0]) : null;
+}
+
+/** Worker: stores a generated rubric, only if this job is still the one in force. */
+export async function saveGeneratedRubric(
+  db: Db,
+  input: {
+    batchId: string;
+    jobId: string;
+    rubric: StoredRubricEntry[];
+    note: string | null;
+    generatedBy: string;
+  },
+): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `UPDATE batches SET rubric = $3::jsonb, rubric_status = 'READY', rubric_error = $4,
+       rubric_job_id = NULL, rubric_generated_by = $5, rubric_updated_at = now()
+     WHERE id = $1 AND rubric_status = 'GENERATING' AND rubric_job_id = $2`,
+    [input.batchId, input.jobId, JSON.stringify(input.rubric), input.note, input.generatedBy],
+  );
+  return rowCount === 1;
+}
+
+/** Worker: records a failed attempt; FAILED ends generation, GENERATING waits for a retry. */
+export async function releaseRubricJob(
+  db: Db,
+  input: { batchId: string; jobId: string; status: 'GENERATING' | 'FAILED'; error: string },
+): Promise<void> {
+  await db.query(
+    `UPDATE batches SET rubric_status = $3::text, rubric_error = $4,
+       rubric_job_id = CASE WHEN $3::text = 'FAILED' THEN NULL ELSE rubric_job_id END
+     WHERE id = $1 AND rubric_status = 'GENERATING' AND rubric_job_id = $2`,
+    [input.batchId, input.jobId, input.status, input.error.slice(0, 1000)],
+  );
 }
 
 export async function listBatches(

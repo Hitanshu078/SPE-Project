@@ -5,8 +5,13 @@ import {
   BatchStatus,
   ErrorCode,
   Role,
+  RubricSource,
+  RubricStatus,
   SheetStatus,
   type Batch,
+  type BatchRubric,
+  type RubricCriterion,
+  type RubricScope,
   type EvaluationResultApprovedEvent,
   type Pagination,
   type Sheet,
@@ -23,11 +28,19 @@ import {
 } from '@yoursarthi/common';
 import type { AssessmentClient } from '../clients/assessment-client.js';
 import type { RosterProvider } from '../clients/roster.js';
+import {
+  criteriaProblems,
+  effectiveRubric,
+  mergeRubric,
+  rubricTargets,
+  type StoredRubricEntry,
+} from '../domain/rubric.js';
 import { rollNoFromFilename, sniffMimeType, SUPPORTED_TYPES } from '../domain/uploads.js';
 import {
   enqueueOutbox,
   jobMessage,
   resultApprovedMessage,
+  rubricJobMessage,
   type OutboxRelay,
 } from '../queue/outbox.js';
 import {
@@ -35,6 +48,7 @@ import {
   deleteSheetRow,
   existingRollNos,
   findBatch,
+  findBatchRubric,
   findBatchSnapshot,
   findResults,
   findReviewEvents,
@@ -46,6 +60,8 @@ import {
   listSheets,
   overrideResult,
   recomputeTotal,
+  requestRubricGeneration,
+  saveFacultyRubric,
   setBatchStatus,
   toPublicSheet,
   transitionSheets,
@@ -101,7 +117,14 @@ function canAccess(actor: Pick<Actor, 'id' | 'role'>, ownerId: string): boolean 
 }
 
 export interface EvaluationService {
-  createBatch(actor: Actor, input: { paperId: string; title?: string | undefined }): Promise<Batch>;
+  /**
+   * Creates a batch for an approved paper. Unless `generateRubric` is false, the AI is asked (via
+   * the job queue) to write criteria for every question the paper's rubric does not cover.
+   */
+  createBatch(
+    actor: Actor,
+    input: { paperId: string; title?: string | undefined; generateRubric?: boolean | undefined },
+  ): Promise<Batch>;
   listBatches(
     actor: Actor,
     page: number,
@@ -111,6 +134,15 @@ export interface EvaluationService {
   canAccessBatch(actor: Pick<Actor, 'id' | 'role'>, batchId: string): Promise<boolean>;
   uploadSheets(actor: Actor, batchId: string, files: UploadedFile[]): Promise<UploadResult>;
   startBatch(actor: Actor, batchId: string): Promise<{ queued: number }>;
+  getRubric(actor: Actor, batchId: string): Promise<BatchRubric>;
+  /** Asks the AI to (re)write criteria: only for uncovered questions, or for all of them. */
+  generateRubric(actor: Actor, batchId: string, scope: RubricScope): Promise<BatchRubric>;
+  /** Faculty-written criteria for some questions; the rest keep what they have. */
+  updateRubric(
+    actor: Actor,
+    batchId: string,
+    questions: { questionId: string; criteria: RubricCriterion[] }[],
+  ): Promise<BatchRubric>;
   approveAll(actor: Actor, batchId: string): Promise<{ approved: number }>;
   listSheets(
     actor: Actor,
@@ -217,6 +249,33 @@ export function createEvaluationService(deps: EvaluationServiceDependencies): Ev
     await enqueueOutbox(tx, events.map(resultApprovedMessage));
   }
 
+  /** The rubric of a batch the actor may see, optionally locked for an update. */
+  async function rubricFor(db: Db, actor: Actor, batchId: string, forUpdate = false) {
+    const record = await findBatchRubric(db, batchId, { forUpdate });
+    if (!record || !canAccess(actor, record.createdBy)) throw notFound('Batch');
+    return record;
+  }
+
+  async function publicRubric(actor: Actor, batchId: string): Promise<BatchRubric> {
+    const r = await rubricFor(pool, actor, batchId);
+    return {
+      batchId: r.batchId,
+      status: r.status,
+      error: r.error,
+      generatedBy: r.generatedBy,
+      updatedAt: r.updatedAt,
+      locked: r.locked,
+      questions: effectiveRubric(r.snapshot, r.stored),
+    };
+  }
+
+  const rubricLocked = () =>
+    new AppError(
+      409,
+      ErrorCode.RUBRIC_LOCKED,
+      'Grading has started, so the rubric can no longer change (every sheet must be graded the same way)',
+    );
+
   async function readHead(path: string): Promise<Buffer> {
     const handle = await open(path, 'r');
     try {
@@ -231,11 +290,24 @@ export function createEvaluationService(deps: EvaluationServiceDependencies): Ev
   return {
     async createBatch(actor, input) {
       const snapshot = await deps.assessment.getSnapshot(input.paperId, actor.token);
-      const id = await insertBatch(pool, {
-        title: input.title ?? snapshot.title,
-        snapshot,
-        createdBy: actor.id,
+      // Generate only if some question has no moderated rubric (the paper's criteria are kept).
+      const rubricJobId =
+        input.generateRubric !== false && rubricTargets(snapshot, [], 'missing').length > 0
+          ? randomUUID()
+          : null;
+      const id = await withTransaction(pool, async (tx) => {
+        const batchId = await insertBatch(tx, {
+          title: input.title ?? snapshot.title,
+          snapshot,
+          createdBy: actor.id,
+          rubricJobId,
+        });
+        if (rubricJobId) {
+          await enqueueOutbox(tx, [rubricJobMessage(batchId, rubricJobId, 'missing')]);
+        }
+        return batchId;
       });
+      if (rubricJobId) relay.kick();
       const batch = await findBatch(pool, id);
       if (!batch) throw new Error('batch vanished after insert');
       return batch;
@@ -370,7 +442,18 @@ export function createEvaluationService(deps: EvaluationServiceDependencies): Ev
 
     async startBatch(actor, batchId) {
       const queued = await withTransaction(pool, async (tx) => {
-        await batchFor(tx, actor, batchId, true);
+        const batch = await batchFor(tx, actor, batchId, true);
+        // Rubric first: every sheet of a batch must be graded against the same, finished rubric.
+        if (batch.rubricStatus !== RubricStatus.READY) {
+          throw new AppError(
+            409,
+            ErrorCode.RUBRIC_NOT_READY,
+            batch.rubricStatus === RubricStatus.GENERATING
+              ? 'The rubric is still being generated; start the evaluation once it is ready'
+              : 'Rubric generation failed; generate it again or write it by hand first',
+            { details: { rubricStatus: batch.rubricStatus } },
+          );
+        }
         const sheets = await transitionSheets(
           tx,
           { batchId },
@@ -385,6 +468,50 @@ export function createEvaluationService(deps: EvaluationServiceDependencies): Ev
       });
       if (queued > 0) relay.kick();
       return { queued };
+    },
+
+    getRubric: (actor, batchId) => publicRubric(actor, batchId),
+
+    async generateRubric(actor, batchId, scope) {
+      const jobId = randomUUID();
+      await withTransaction(pool, async (tx) => {
+        const rubric = await rubricFor(tx, actor, batchId, true);
+        if (rubric.locked) throw rubricLocked();
+        // "all" starts again from the paper: earlier AI and faculty criteria are rewritten.
+        await requestRubricGeneration(tx, batchId, jobId);
+        await enqueueOutbox(tx, [rubricJobMessage(batchId, jobId, scope)]);
+      });
+      relay.kick();
+      return publicRubric(actor, batchId);
+    },
+
+    async updateRubric(actor, batchId, questions) {
+      await withTransaction(pool, async (tx) => {
+        const rubric = await rubricFor(tx, actor, batchId, true);
+        if (rubric.locked) throw rubricLocked();
+        const byId = new Map(rubric.snapshot.questions.map((q) => [q.questionId, q]));
+        const issues = questions.flatMap((q, i) => {
+          const question = byId.get(q.questionId);
+          if (!question) {
+            return [
+              { path: `questions.${i}.questionId`, message: 'is not a question of this paper' },
+            ];
+          }
+          return criteriaProblems(q.criteria, question.maxMarks).map((message) => ({
+            path: `questions.${i}.criteria`,
+            message: `question ${question.position} ${message}`,
+          }));
+        });
+        if (issues.length > 0) throw validationError('Some criteria are invalid', issues);
+
+        const updates: StoredRubricEntry[] = questions.map((q) => ({
+          questionId: q.questionId,
+          source: RubricSource.FACULTY,
+          criteria: q.criteria,
+        }));
+        await saveFacultyRubric(tx, batchId, mergeRubric(rubric.snapshot, rubric.stored, updates));
+      });
+      return publicRubric(actor, batchId);
     },
 
     async approveAll(actor, batchId) {
