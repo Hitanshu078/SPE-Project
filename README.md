@@ -80,7 +80,8 @@ web/                    React single-page app (Vite, TypeScript); calls the API 
   src/pages/            login, register, profile, admin users, error pages
   src/components/ui/    design kit: Button, TextField, Card, Badge, Banner, Spinner
   src/styles/           design tokens and component styles
-scripts/                repo tooling: check-engines (Node version compatibility of dependencies)
+scripts/                repo tooling: check-engines (Node version compatibility of dependencies),
+                        burst.mjs (mock answer-sheet load generator for the autoscaling demo)
 docs/
   architecture/         identity-service.md and web-app.md: design, flows, security, operations
   api/                  identity-api.md: endpoint reference and client guide
@@ -261,6 +262,47 @@ services, the same routing the Kubernetes ingress will do. More workers:
 administrator, run `bootstrap:admin` from the host as described below, with `DATABASE_URL`
 pointing at `localhost:5433`. Use only letters and digits in the database passwords in `.env`,
 because they're inserted into connection URLs unencoded.
+
+## Load testing with mock answer sheets (burst script)
+
+`scripts/burst.mjs` drives the autoscaling demo. It uses the public API (the same calls the web app
+makes) to:
+
+1. log in;
+2. create a batch for an approved paper;
+3. wait for the AI rubric;
+4. generate N mock answer-sheet PDFs in memory (`MOCK0001.pdf` … named by roll number);
+5. upload them in chunks;
+6. start the batch.
+
+It has no dependencies and needs no build.
+
+```bash
+# bash / Git Bash: a FACULTY or ADMIN account (environment variables, never arguments)
+export BURST_EMAIL=faculty@example.com BURST_PASSWORD='...'
+npm run burst -- --sheets 300 --poison 2 --illegible 5 --watch
+```
+
+```powershell
+$env:BURST_EMAIL = 'faculty@example.com'; $env:BURST_PASSWORD = '...'
+npm run burst -- --sheets 300 --poison 2 --illegible 5 --watch
+```
+
+- `--poison N`: N sheets contain `MOCK:TRANSIENT`, so the mock AI always fails them. They go
+  through retries, then the dead-letter queue, and end up `FAILED`.
+- `--illegible N`: N sheets are flagged illegible and end up `NEEDS_REVIEW`.
+- `--watch`: prints queue and progress counts every 5 seconds, then the total time, the time to
+  the first result and the throughput in sheets per minute. These are the numbers for the report.
+- `--base-url`: defaults to `http://localhost:8080` (Compose); on Minikube use the ingress host.
+- `--paper <id>`: picks the paper; by default it uses the newest approved paper that has
+  questions.
+- `--upload-only`: fills the batch but leaves the start button to the UI.
+- `--out <dir>`: only writes the PDFs to a folder, with no API calls, so you can drag them into
+  the UI.
+- `npm run burst -- --help` lists every option.
+
+The sheets are meant for `LLM_PROVIDER=mock`, which ignores their content apart from the markers
+above. For a real Gemini demo, use photographed handwritten answers to one of your own papers.
 
 ## Development commands
 
