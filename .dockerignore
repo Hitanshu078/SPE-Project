@@ -1,0 +1,35 @@
+# The build context for every image is the repository root. Instead of listing what to leave
+# out, this ignores everything and lets back in only what the Dockerfiles need, so secrets,
+# local node_modules, build output and documents can never end up in an image by accident.
+*
+
+!package.json
+!package-lock.json
+!tsconfig.base.json
+
+!packages/*/package.json
+!packages/*/tsconfig*.json
+!packages/*/src
+
+!services/*/package.json
+!services/*/tsconfig*.json
+!services/*/src
+!services/*/migrations
+
+!web/package.json
+!web/tsconfig.json
+!web/vite.config.ts
+!web/index.html
+!web/public
+!web/src
+!web/nginx
+
+# Never inside an image, even below a folder let back in above.
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/.keys
+**/*.pem
+**/*.test.ts
+**/*.test.tsx

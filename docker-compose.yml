@@ -1,6 +1,7 @@
 # Local infrastructure for development: PostgreSQL, RabbitMQ and S3-compatible object storage.
-# The services themselves run on the host with `npm run dev` (see README), so code changes
-# reload instantly. Kubernetes manifests (Helm) for the full stack come in a later phase.
+# Day to day, the services run on the host with `npm run dev` (see README), so code changes
+# reload instantly. The "apps" profile at the bottom also runs the services as containers, to
+# test the production images locally. Kubernetes manifests (Helm) come in a later phase.
 #
 #   docker compose up -d          start everything in the background
 #   docker compose ps             health of each container
@@ -74,6 +75,136 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
+
+  # ── Application containers (profile "apps") ──────────────────────────────────────────────
+  # The same images that CI builds and Kubernetes runs, started against the infrastructure
+  # above. Not started by a plain `docker compose up`; see the README ("Running the containers").
+  #
+  #   docker compose --profile apps up -d --build     build the images and start everything
+  #   open http://localhost:8080                      the web app (nginx proxies /api to services)
+  #   docker compose --profile apps up -d --scale evaluation-worker=3     more workers
+
+  identity-service:
+    profiles: [apps]
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: identity-service
+        PORT: '4001'
+    image: yoursarthi/identity-service:local
+    # Migrations first (Kubernetes runs them in an initContainer instead), then the API.
+    command:
+      - sh
+      - -c
+      - node dist/db/migrate-cli.js up && exec node --enable-source-maps dist/server.js
+    environment:
+      DATABASE_URL: postgres://yoursarthi_identity:${IDENTITY_DB_PASSWORD:-identity-dev-only}@postgres:5432/identity_db
+      JWT_ISSUER: http://identity-service:4001
+      JWT_AUDIENCE: yoursarthi-api
+      # Generate once with `npm run keys:generate -w @yoursarthi/identity-service` (see README).
+      JWT_PRIVATE_KEY_PATH: /keys/jwt-private.pem
+      JWT_PUBLIC_KEY_PATH: /keys/jwt-public.pem
+      JWT_KEY_ID: identity-key-1
+      CORS_ORIGIN: http://localhost:8080
+      TRUST_PROXY: '1'
+      # Plain HTTP on localhost; the service logs a warning about it, which is expected here.
+      REFRESH_COOKIE_SECURE: 'false'
+    volumes:
+      - ./services/identity-service/.keys:/keys:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  assessment-service:
+    profiles: [apps]
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: assessment-service
+        PORT: '4002'
+    image: yoursarthi/assessment-service:local
+    command:
+      - sh
+      - -c
+      - node dist/db/migrate-cli.js up && exec node --enable-source-maps dist/server.js
+    environment:
+      DATABASE_URL: postgres://yoursarthi_assessment:${ASSESSMENT_DB_PASSWORD:-assessment-dev-only}@postgres:5432/assessment_db
+      JWT_ISSUER: http://identity-service:4001
+      JWT_AUDIENCE: yoursarthi-api
+      IDENTITY_JWKS_URL: http://identity-service:4001/.well-known/jwks.json
+      CORS_ORIGIN: http://localhost:8080
+      TRUST_PROXY: '1'
+    depends_on:
+      postgres: { condition: service_healthy }
+      identity-service: { condition: service_healthy }
+
+  evaluation-service:
+    profiles: [apps]
+    build: &evaluation-build
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: evaluation-service
+        PORT: '4003'
+    image: yoursarthi/evaluation-service:local
+    command:
+      - sh
+      - -c
+      - node dist/db/migrate-cli.js up && exec node --enable-source-maps dist/server.js
+    environment: &evaluation-env
+      DATABASE_URL: postgres://yoursarthi_evaluation:${EVALUATION_DB_PASSWORD:-evaluation-dev-only}@postgres:5432/evaluation_db
+      JWT_ISSUER: http://identity-service:4001
+      JWT_AUDIENCE: yoursarthi-api
+      IDENTITY_JWKS_URL: http://identity-service:4001/.well-known/jwks.json
+      CORS_ORIGIN: http://localhost:8080
+      TRUST_PROXY: '1'
+      ASSESSMENT_SERVICE_URL: http://assessment-service:4002
+      AMQP_URL: amqp://${RABBITMQ_USER:-yoursarthi}:${RABBITMQ_PASSWORD:-rabbit-dev-only}@rabbitmq:5672
+      S3_ENDPOINT: http://object-store:9000
+      S3_BUCKET: answer-sheets
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-yoursarthi}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minio-dev-only-secret}
+      # mock (default): no key, no quota. gemini: set GEMINI_API_KEY in the root .env.
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      object-store: { condition: service_healthy }
+      assessment-service: { condition: service_healthy }
+
+  # Same image as evaluation-service, different command: this is the process KEDA scales.
+  evaluation-worker:
+    profiles: [apps]
+    build: *evaluation-build
+    image: yoursarthi/evaluation-service:local
+    command: ['node', '--enable-source-maps', 'dist/worker.js']
+    environment:
+      <<: *evaluation-env
+      # The worker serves /health/live on WORKER_HEALTH_PORT (default 4013), not on PORT.
+      HEALTHCHECK_PORT: '4013'
+    # Lets an in-flight sheet finish on `docker compose stop` (WORKER_SHUTDOWN_TIMEOUT is 60s).
+    stop_grace_period: 70s
+    depends_on:
+      # The API container has applied the migrations once it is healthy.
+      evaluation-service: { condition: service_healthy }
+
+  web:
+    profiles: [apps]
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    image: yoursarthi/web:local
+    ports:
+      - '8080:8080'
+    volumes:
+      # Stands in for the Kubernetes ingress: /api and /socket.io go to the services.
+      - ./infra/docker/web/dev-proxy.conf:/etc/nginx/yoursarthi.d/dev-proxy.conf:ro
+    depends_on:
+      identity-service: { condition: service_healthy }
+      assessment-service: { condition: service_healthy }
+      evaluation-service: { condition: service_healthy }
 
 volumes:
   postgres-data:

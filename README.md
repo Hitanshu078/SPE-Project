@@ -69,7 +69,10 @@ packages/
   contracts/            shared API types: envelope, error codes, roles, tokens, assessment, evaluation
   common/               shared runtime: token verification, auth middleware, errors, validation,
                         logging, health probes, metrics, PostgreSQL and migration helpers
-infra/docker/           docker-compose support files (PostgreSQL init script, RabbitMQ plugins)
+services/Dockerfile     one multi-stage image recipe for every backend service (--build-arg SERVICE=...)
+web/Dockerfile          the web app image (Vite build served by unprivileged nginx; web/nginx/)
+infra/docker/           docker-compose support files (PostgreSQL init script, RabbitMQ plugins,
+                        the nginx proxy that stands in for the ingress in Compose)
 web/                    React single-page app (Vite, TypeScript); calls the API via relative /api
   src/pages/assessment/ question bank, paper builder, moderation inbox
   src/api/              typed API client: in-memory access token, refresh, errors
@@ -209,6 +212,55 @@ evaluation**: create a batch for an approved paper, drop in the scanned sheets (
 sheet to compare the scan with the AI's marks, adjust them and approve. For a FACULTY account in
 development, register one and run `UPDATE users SET role = 'FACULTY' WHERE email = '...'` in
 `identity_db`. Moderation needs a second staff account: nobody approves their own paper.
+
+## Running the containers
+
+Every service ships as a container image. These are the same images CI builds and Kubernetes
+runs. The build context is always the repository root.
+
+| Image                | Dockerfile                                           | Runs as                                                   | Port                       |
+| -------------------- | ---------------------------------------------------- | --------------------------------------------------------- | -------------------------- |
+| `identity-service`   | `services/Dockerfile` (`SERVICE=identity-service`)   | `node dist/server.js`                                     | 4001                       |
+| `assessment-service` | `services/Dockerfile` (`SERVICE=assessment-service`) | `node dist/server.js`                                     | 4002                       |
+| `evaluation-service` | `services/Dockerfile` (`SERVICE=evaluation-service`) | API: `node dist/server.js`; worker: `node dist/worker.js` | 4003 (worker health: 4013) |
+| `web`                | `web/Dockerfile`                                     | nginx (static files)                                      | 8080                       |
+
+- **Multi-stage:** TypeScript is compiled in a build stage; the final image holds only the compiled
+  JavaScript, production dependencies and SQL migrations (no compiler, test tools or sources).
+- **Non-root:** the services run as UID 1000 and nginx as UID 101. Code files are owned by root,
+  so the process can't modify them.
+- **One backend Dockerfile** for all three services (`--build-arg SERVICE=...`), so they're built
+  identically. The evaluation image runs as both the API and the KEDA-scaled worker.
+- **Signals:** `tini` is PID 1 and forwards `SIGTERM`, so each service shuts down gracefully
+  (the worker finishes its current sheet first).
+- **Migrations:** `node dist/db/migrate-cli.js up` in the same image (a Kubernetes
+  initContainer; Compose runs it just before the API starts).
+- The root `.dockerignore` is an allow-list, so `.env` files, `.keys/`, `node_modules` and documents
+  never reach an image.
+
+**Build one image by hand:**
+
+```bash
+docker build -f services/Dockerfile --build-arg SERVICE=identity-service --build-arg PORT=4001 -t yoursarthi/identity-service .
+docker build -f web/Dockerfile -t yoursarthi/web .
+docker images "yoursarthi/*"     # image sizes
+```
+
+**Run the whole stack in containers** with Docker Compose (profile `apps`):
+
+```bash
+cp .env.compose.example .env                                 # once; edit the passwords
+npm run keys:generate -w @yoursarthi/identity-service        # once; JWT keys in services/identity-service/.keys
+docker compose --profile apps up -d --build
+docker compose --profile apps ps                             # wait until every service is "healthy"
+```
+
+Then open <http://localhost:8080>. nginx serves the app and forwards `/api` and `/socket.io` to the
+services, the same routing the Kubernetes ingress will do. More workers:
+`docker compose --profile apps up -d --scale evaluation-worker=3`. To create the first
+administrator, run `bootstrap:admin` from the host as described below, with `DATABASE_URL`
+pointing at `localhost:5433`. Use only letters and digits in the database passwords in `.env`,
+because they're inserted into connection URLs unencoded.
 
 ## Development commands
 
