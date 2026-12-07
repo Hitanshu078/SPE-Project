@@ -17,10 +17,20 @@ import {
 } from './test/fake-backend';
 import { apiUrl, fail, ok, server, testUser, tokenResponse } from './test/msw';
 
+// Requests still in flight when a test ends (e.g. the profile re-read after the assertions
+// passed). msw picks the handler when a request arrives, so without draining them a late
+// request from one test would be answered, and counted, by the NEXT test's fake backend.
+const inFlight = new Set<string>();
+server.events.on('request:start', ({ requestId }) => inFlight.add(requestId));
+server.events.on('request:end', ({ requestId }) => inFlight.delete(requestId));
+
 beforeAll(() => {
   server.listen({ onUnhandledFrame: 'error' });
 });
-afterEach(() => {
+afterEach(async () => {
+  await waitFor(() => {
+    expect(inFlight.size).toBe(0);
+  });
   server.resetHandlers();
 });
 afterAll(() => {
