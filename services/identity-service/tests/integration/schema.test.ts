@@ -76,7 +76,6 @@ async function expectViolation(promise: Promise<unknown>, code: string, constrai
 const UNIQUE = '23505';
 const CHECK = '23514';
 const FOREIGN_KEY = '23503';
-const RESTRICT = '23001'; // raised by ON DELETE RESTRICT (NO ACTION would raise 23503)
 
 describe('roles', () => {
   it('is seeded with exactly ADMIN, FACULTY and STUDENT', async () => {
@@ -86,11 +85,20 @@ describe('roles', () => {
 
   it('cannot be deleted while a user holds it', async () => {
     await insertUser({ role: 'FACULTY' });
-    await expectViolation(
-      pool.query(`DELETE FROM roles WHERE code = 'FACULTY'`),
-      RESTRICT,
-      'users_role_fkey',
+    // Which SQLSTATE a RESTRICT violation raises differs between PostgreSQL minor releases
+    // (23001 in older 16.x, 23503 in 16.16), so assert the declared rule from the catalog and
+    // accept either code for the failed delete.
+    const { rows } = await pool.query<{ confdeltype: string }>(
+      `SELECT confdeltype FROM pg_constraint WHERE conname = 'users_role_fkey'`,
     );
+    expect(firstRow(rows).confdeltype).toBe('r'); // r = RESTRICT, a = NO ACTION
+    const error = await pool.query(`DELETE FROM roles WHERE code = 'FACULTY'`).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(DatabaseError);
+    expect(error).toMatchObject({ constraint: 'users_role_fkey' });
+    expect(['23001', FOREIGN_KEY]).toContain((error as DatabaseError).code);
   });
 });
 

@@ -57,10 +57,11 @@ services:
       retries: 12
 
   object-store:
-    # S3-compatible storage for answer sheets. MinIO stopped publishing community images in late
-    # 2025, so this pins a tag that was published before that (check it still pulls; if not, use
-    # SeaweedFS or Garage: the services only speak the S3 API, so nothing else changes).
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    # S3-compatible storage for answer sheets. MinIO stopped publishing community images and
+    # minio/minio is gone from Docker Hub, so this uses Chainguard's build of MinIO (same
+    # entrypoint, includes `mc`). Its free tier only publishes `latest`, so it is pinned by digest;
+    # to update, `docker pull chainguard/minio:latest` and copy the new digest here.
+    image: chainguard/minio@sha256:b76ffa2ab2e8ce1e2616995370c6c512c8acca40643f3c4240be6b1a67ae504c
     command: ['server', '/data', '--console-address', ':9001']
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-yoursarthi}
@@ -106,7 +107,7 @@ services:
       JWT_PRIVATE_KEY_PATH: /keys/jwt-private.pem
       JWT_PUBLIC_KEY_PATH: /keys/jwt-public.pem
       JWT_KEY_ID: identity-key-1
-      CORS_ORIGIN: http://localhost:8080
+      CORS_ORIGIN: http://localhost:${WEB_PORT:-8080}
       TRUST_PROXY: '1'
       # Plain HTTP on localhost; the service logs a warning about it, which is expected here.
       REFRESH_COOKIE_SECURE: 'false'
@@ -133,7 +134,7 @@ services:
       JWT_ISSUER: http://identity-service:4001
       JWT_AUDIENCE: yoursarthi-api
       IDENTITY_JWKS_URL: http://identity-service:4001/.well-known/jwks.json
-      CORS_ORIGIN: http://localhost:8080
+      CORS_ORIGIN: http://localhost:${WEB_PORT:-8080}
       TRUST_PROXY: '1'
     depends_on:
       postgres: { condition: service_healthy }
@@ -157,7 +158,7 @@ services:
       JWT_ISSUER: http://identity-service:4001
       JWT_AUDIENCE: yoursarthi-api
       IDENTITY_JWKS_URL: http://identity-service:4001/.well-known/jwks.json
-      CORS_ORIGIN: http://localhost:8080
+      CORS_ORIGIN: http://localhost:${WEB_PORT:-8080}
       TRUST_PROXY: '1'
       ASSESSMENT_SERVICE_URL: http://assessment-service:4002
       AMQP_URL: amqp://${RABBITMQ_USER:-yoursarthi}:${RABBITMQ_PASSWORD:-rabbit-dev-only}@rabbitmq:5672
@@ -197,7 +198,7 @@ services:
       dockerfile: web/Dockerfile
     image: yoursarthi/web:local
     ports:
-      - '8080:8080'
+      - '${WEB_PORT:-8080}:8080'
     volumes:
       # Stands in for the Kubernetes ingress: /api and /socket.io go to the services.
       - ./infra/docker/web/dev-proxy.conf:/etc/nginx/yoursarthi.d/dev-proxy.conf:ro
