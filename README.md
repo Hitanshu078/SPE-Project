@@ -263,6 +263,32 @@ administrator, run `bootstrap:admin` from the host as described below, with `DAT
 pointing at `localhost:5433`. Use only letters and digits in the database passwords in `.env`,
 because they're inserted into connection URLs unencoded.
 
+## Demo data (seed script)
+
+With the containers running (`docker compose --profile apps up -d`), one command fills the app
+with everything a demo needs:
+
+```bash
+npm run seed:demo            # optional: DEMO_PASSWORD='...' (default "yoursarthi-demo")
+```
+
+- **Accounts** (all with the demo password): `admin@yoursarthi.test` (ADMIN),
+  `priya.sharma@yoursarthi.test` and `arjun.mehta@yoursarthi.test` (FACULTY), and four students
+  (`ananya.rao`, `rohan.gupta`, `kavya.nair`, `vikram.singh` `@yoursarthi.test`). No API sets
+  roles, so these are written to the Identity database like `bootstrap:admin` does (development
+  only).
+- **Question bank** for CS816 with COs, Bloom levels, difficulty, model answers and rubrics.
+- **Papers in every moderation state**: an approved mid-semester paper; an end-semester paper
+  waiting for Arjun's review; a quiz waiting for Priya's review; a quiz with changes requested;
+  a draft.
+- **AI evaluation**: "Mid-Sem – Section A" graded by the AI, with five sheets approved, one
+  faculty override and one illegible sheet in NEEDS_REVIEW; "Mid-Sem – Section B" uploaded but
+  not started, so the demo can press **Start** and watch RabbitMQ and the live progress.
+
+It is safe to rerun (only missing steps are done). `--no-grade` skips grading Section A,
+`--base-url` points it at another deployment, and `--help` lists the options. To start from
+scratch, run `docker compose --profile apps down -v`, bring the stack up again and reseed.
+
 ## Load testing with mock answer sheets (burst script)
 
 `scripts/burst.mjs` drives the autoscaling demo. It uses the public API (the same calls the web app
