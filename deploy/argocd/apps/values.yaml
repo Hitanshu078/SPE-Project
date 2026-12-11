@@ -11,3 +11,9 @@ traefik:
   nodePort: 30080
 keda:
   chartVersion: 2.21.1
+monitoring:
+  # kube-prometheus-stack: Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter
+  chartVersion: 96.2.1
+  # http://<minikube ip>:30082 and :30090
+  grafanaNodePort: 30082
+  prometheusNodePort: 30090

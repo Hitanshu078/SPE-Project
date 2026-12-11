@@ -1,4 +1,4 @@
-import { createAccessTokenVerifier } from '@yoursarthi/common';
+import { createAccessTokenVerifier, createServiceMetrics } from '@yoursarthi/common';
 import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
@@ -49,12 +49,15 @@ export function createApp(deps: AppDependencies): Express {
     keys: { jwks: deps.keyStore.jwks },
   });
 
+  const metrics = createServiceMetrics('identity-service');
+
   const app = express();
 
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
 
   app.use(createRequestLogger(logger));
+  app.use(metrics.httpMetrics);
   app.use(helmet());
   app.use(
     cors({
@@ -77,6 +80,8 @@ export function createApp(deps: AppDependencies): Express {
       logger,
     }),
   );
+  // Scraped by Prometheus inside the cluster; the ingress only routes /api here.
+  app.get('/metrics', metrics.metricsHandler);
   app.use(createJwksRouter(deps.keyStore));
   app.use(
     '/api/v1',

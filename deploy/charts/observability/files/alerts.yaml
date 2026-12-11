@@ -1,0 +1,62 @@
+# Pod crash loops, failed scrapes, full disks and so on are covered by the default rules of
+# kube-prometheus-stack. These are the ones specific to YourSarthi.
+groups:
+  - name: yoursarthi-services
+    rules:
+      - alert: ServiceDown
+        # The worker is left out: 0 replicas is its normal idle state.
+        expr: kube_deployment_status_replicas_available{namespace="yoursarthi", deployment!="evaluation-worker"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.deployment }} has no available pods'
+          description: No replica of {{ $labels.deployment }} has been ready for 1 minute.
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_requests_total{namespace="yoursarthi", status=~"5.."}[2m]))
+            / sum by (service) (rate(http_requests_total{namespace="yoursarthi"}[2m])) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.service }} is failing requests'
+          description: '{{ $value | humanizePercentage }} of requests to {{ $labels.service }} return a 5xx status.'
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (service, le) (rate(http_request_duration_seconds_bucket{namespace="yoursarthi"}[5m]))) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.service }} is slow'
+          description: The 95th percentile latency of {{ $labels.service }} is {{ $value | humanizeDuration }}.
+  - name: yoursarthi-evaluation
+    rules:
+      - alert: EvaluationDeadLetters
+        expr: rabbitmq_detailed_queue_messages_ready{queue="eval.jobs.dlq"} > 0
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: Answer sheets could not be graded
+          description: '{{ $value }} job(s) used up their retries and are in the dead-letter queue.'
+      - alert: EvaluationQueueBacklog
+        expr: rabbitmq_detailed_queue_messages_ready{queue="eval.jobs.q"} > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The grading queue is not draining
+          description: '{{ $value }} sheets have been waiting for over 5 minutes despite autoscaling.'
+      - alert: EvaluationWorkersNotScaling
+        expr: |
+          sum(rabbitmq_detailed_queue_messages_ready{queue="eval.jobs.q"}) > 0
+            and on () sum(kube_deployment_status_replicas_ready{namespace="yoursarthi", deployment="evaluation-worker"}) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Sheets are queued but no worker is running
+          description: KEDA should have started a worker. Check the evaluation-worker ScaledObject.

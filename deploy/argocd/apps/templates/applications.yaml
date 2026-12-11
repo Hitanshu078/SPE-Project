@@ -104,6 +104,123 @@ spec:
     namespace: keda
   {{- include "apps.syncPolicy" . | nindent 2 }}
 ---
+# Wave -3: the ServiceMonitor, PodMonitor and PrometheusRule CRDs must exist before the charts
+# that use them (observability, yoursarthi).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: '-3'
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: {{ .Values.monitoring.chartVersion | quote }}
+    helm:
+      valuesObject:
+        fullnameOverride: monitoring
+        # Minikube does not expose these control-plane metrics; scraping them only raises
+        # permanent false alerts.
+        kubeEtcd: { enabled: false }
+        kubeControllerManager: { enabled: false }
+        kubeScheduler: { enabled: false }
+        kubeProxy: { enabled: false }
+        defaultRules:
+          disabled:
+            # Always true on a single-node cluster: no second node could take over the pods.
+            KubeCPUOvercommit: true
+            KubeMemoryOvercommit: true
+        prometheusOperator:
+          # The validating webhook needs certificate Jobs; CI validates the rules instead.
+          admissionWebhooks: { enabled: false }
+          tls: { enabled: false }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 192Mi }
+        prometheus:
+          service:
+            type: NodePort
+            nodePort: {{ .Values.monitoring.prometheusNodePort }}
+          prometheusSpec:
+            # Pick up monitors and rules from every namespace, whatever their labels.
+            serviceMonitorSelectorNilUsesHelmValues: false
+            podMonitorSelectorNilUsesHelmValues: false
+            ruleSelectorNilUsesHelmValues: false
+            scrapeInterval: 30s
+            evaluationInterval: 15s
+            retention: 2d
+            retentionSize: 1500MB
+            # No volume: metrics are disposable on a laptop and start empty after a restart.
+            storageSpec:
+              emptyDir:
+                sizeLimit: 2Gi
+            resources:
+              requests: { cpu: 100m, memory: 400Mi }
+              limits: { memory: 1Gi }
+        alertmanager:
+          alertmanagerSpec:
+            resources:
+              requests: { cpu: 10m, memory: 32Mi }
+              limits: { memory: 128Mi }
+        grafana:
+          fullnameOverride: grafana
+          # Created by scripts/bootstrap.sh from GRAFANA_ADMIN_PASSWORD in .env.
+          admin:
+            existingSecret: grafana-admin
+            userKey: admin-user
+            passwordKey: admin-password
+          service:
+            type: NodePort
+            nodePort: {{ .Values.monitoring.grafanaNodePort }}
+          sidecar:
+            dashboards:
+              # ConfigMaps labelled grafana_dashboard=1 (deploy/charts/observability).
+              searchNamespace: ALL
+            resources:
+              requests: { cpu: 10m, memory: 64Mi }
+              limits: { memory: 192Mi }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+        kube-state-metrics:
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+        prometheus-node-exporter:
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  {{- include "apps.syncPolicy" . | nindent 2 }}
+---
+# Our dashboards, alert rules and the RabbitMQ scrape config.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: observability
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: '-2'
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: deploy/charts/observability
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  {{- include "apps.syncPolicy" . | nindent 2 }}
+---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

@@ -32,6 +32,7 @@ laptop that GitHub can't reach can still be deployed to automatically.
 - [The gates](#the-gates)
 - [One-time setup on GitHub](#one-time-setup-on-github)
 - [The local cluster](#the-local-cluster)
+- [Monitoring](#monitoring)
 - [Day to day](#day-to-day): deploy, roll back, release
 - [Repository layout](#repository-layout)
 - [Measured numbers](#measured-numbers)
@@ -139,7 +140,7 @@ The CycloneDX SBOM is attached to the image as a signed attestation (`cosign ver
 
 **Minimum host: 16 GB RAM, 4 cores, 20 GB free disk.** The cluster gets 8 GB by default
 (`MINIKUBE_MEMORY`). Measured at idle, the whole node uses about 3 GiB, of which Kubernetes
-itself is about 1.3 GiB; the rest leaves room for the evaluation workers that KEDA adds under
+itself is about 1.3 GiB (measured before the monitoring stack was added); the rest leaves room for the evaluation workers that KEDA adds under
 load (up to 8 × 384 MiB).
 
 ### Bootstrap
@@ -154,12 +155,14 @@ The script is idempotent. It starts Minikube, creates the namespaces and every S
 installs Argo CD, and applies `deploy/argocd/root-app.yaml`. Everything else comes from Git
 through Argo CD, in this order (sync waves):
 
-| Wave | Argo CD app  | Namespace    | Contents                                                            |
-| ---- | ------------ | ------------ | ------------------------------------------------------------------- |
-| −3   | `traefik`    | `traefik`    | ingress controller (NodePort 30080)                                 |
-| −3   | `keda`       | `keda`       | event-driven autoscaler                                             |
-| −1   | `platform`   | `data`       | PostgreSQL (pgvector), RabbitMQ, MinIO object store                 |
-| 0    | `yoursarthi` | `yoursarthi` | the web app, three APIs, the evaluation worker, ingress, smoke test |
+| Wave | Argo CD app     | Namespace    | Contents                                                            |
+| ---- | --------------- | ------------ | ------------------------------------------------------------------- |
+| −3   | `traefik`       | `traefik`    | ingress controller (NodePort 30080)                                 |
+| −3   | `keda`          | `keda`       | event-driven autoscaler                                             |
+| −3   | `monitoring`    | `monitoring` | Prometheus, Alertmanager, Grafana (kube-prometheus-stack)           |
+| −2   | `observability` | `monitoring` | our dashboards, alert rules, RabbitMQ scrape config                 |
+| −1   | `platform`      | `data`       | PostgreSQL (pgvector), RabbitMQ, MinIO object store                 |
+| 0    | `yoursarthi`    | `yoursarthi` | the web app, three APIs, the evaluation worker, ingress, smoke test |
 
 When it finishes it prints:
 
@@ -182,6 +185,46 @@ Git plus `.env`.
   the shared ConfigMaps, the Ingress, the KEDA TriggerAuthentication and the smoke test.
 - `deploy/envs/local/values.yaml` holds what is specific to this cluster (replicas, autoscaling,
   origins); `deploy/envs/local/image-tags.yaml` is the only file CI writes.
+
+## Monitoring
+
+Everything is installed by Argo CD and kept in Git; nothing is configured by hand in Grafana.
+
+- **Grafana:** `http://<minikube ip>:30082`, user `admin`, password `GRAFANA_ADMIN_PASSWORD` from
+  `.env` (default `grafana-dev-only`)
+- **Prometheus:** `http://<minikube ip>:30090` (targets under **Status**, rules under **Alerts**)
+
+If the Minikube IP is not reachable (Docker Desktop), use
+`kubectl -n monitoring port-forward svc/grafana 3000:80`.
+
+| Dashboard                           | Shows                                                                                               |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------- |
+| YourSarthi / Services               | request rate, errors and latency per service, the running image tag, ready pods, CPU and memory     |
+| YourSarthi / Evaluation autoscaling | queue depth against worker count, grading outcomes and duration, dead letters, LLM calls and tokens |
+
+kube-prometheus-stack adds its own cluster dashboards and alerts (crash loops, failed scrapes...).
+Its `Watchdog` alert always fires, on purpose: it proves that alerting works.
+
+| Alert                         | Fires when                                                   |
+| ----------------------------- | ------------------------------------------------------------ |
+| `ServiceDown`                 | a service has had no available pod for 1 minute              |
+| `HighErrorRate`               | over 5% of a service's requests return 5xx for 2 minutes     |
+| `HighLatency`                 | a service's p95 latency is over 1 s for 5 minutes            |
+| `EvaluationDeadLetters`       | a grading job used up its retries                            |
+| `EvaluationQueueBacklog`      | over 100 sheets have been waiting for 5 minutes              |
+| `EvaluationWorkersNotScaling` | sheets are queued but no worker has been ready for 2 minutes |
+
+**How metrics get there.** Each service exposes `/metrics` (`packages/common/src/metrics.ts`). The
+microservice chart creates a ServiceMonitor for it, or a PodMonitor for the worker, which has no
+Service. RabbitMQ is scraped on `/metrics/detailed` for per-queue numbers. The ingress does not
+route `/metrics`, so it is reachable only inside the cluster.
+
+**Change a dashboard.** Edit it in Grafana, export the JSON over the file in
+`deploy/charts/observability/files/dashboards/`, and merge it. Prometheus keeps 2 days of data and
+has no volume, so history is lost when its pod restarts.
+
+**Upgrading a cluster that predates monitoring:** re-run `scripts/bootstrap.sh`. It creates the
+`grafana-admin` Secret, without which Grafana cannot start.
 
 ## Day to day
 
@@ -217,6 +260,7 @@ to the Git value within seconds.
 deploy/
   charts/microservice/    generic workload chart
   charts/yoursarthi/      umbrella chart: one alias per workload, ingress, config, smoke test
+  charts/observability/   Grafana dashboards, alert rules, RabbitMQ ServiceMonitor
   charts/platform/        PostgreSQL, RabbitMQ, object store (StatefulSets)
   envs/local/             values.yaml, platform-values.yaml, image-tags.yaml (CI-owned)
   argocd/values.yaml      Argo CD settings (60 s polling, app-of-apps health)
@@ -230,14 +274,14 @@ scripts/bootstrap.sh      cluster + Secrets + Argo CD, idempotent
 
 Measured on the development laptop (Minikube 1.39, Kubernetes 1.37, docker driver):
 
-| Metric                                                            | Value                                   |
-| ----------------------------------------------------------------- | --------------------------------------- |
-| Image size, compressed (identity / assessment / evaluation / web) | 69 / 69 / 77 / 33 MB                    |
-| Cold start: bootstrap to all five Argo CD apps Healthy            | about 9 min (most of it image pulls)    |
-| Deploy commit to new pods serving (rolling update + smoke test)   | 1–3.5 min (mostly waiting for the poll) |
-| Rollback commit to previous pods serving                          | about 1 min                             |
-| Drift (`kubectl scale`) reverted by self-heal                     | about 5 s                               |
-| Node memory at idle (everything above running)                    | about 3 GiB                             |
+| Metric                                                            | Value                                    |
+| ----------------------------------------------------------------- | ---------------------------------------- |
+| Image size, compressed (identity / assessment / evaluation / web) | 69 / 69 / 77 / 33 MB                     |
+| Cold start: bootstrap to all five Argo CD apps Healthy            | about 9 min (most of it image pulls)     |
+| Deploy commit to new pods serving (rolling update + smoke test)   | 1–3.5 min (mostly waiting for the poll)  |
+| Rollback commit to previous pods serving                          | about 1 min                              |
+| Drift (`kubectl scale`) reverted by self-heal                     | about 5 s                                |
+| Node memory at idle (everything above running)                    | about 3 GiB, before monitoring was added |
 
 Fill in the GitHub Actions durations (cold and warm cache) from the run history once the pipeline
 has run a few times.

@@ -1,0 +1,20 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: rabbitmq
+  labels:
+    app.kubernetes.io/part-of: yoursarthi
+spec:
+  namespaceSelector:
+    matchNames: [{{ .Values.platformNamespace }}]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  endpoints:
+    # /metrics sums over all queues; /metrics/detailed has one series per queue, which is what
+    # the autoscaling dashboard and the dead-letter alert need.
+    - port: prometheus
+      path: /metrics/detailed
+      params:
+        family: [queue_coarse_metrics]
+      interval: 5s
