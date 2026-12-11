@@ -4,16 +4,16 @@
 # (.github/workflows/rollback.yml). Do not edit by hand.
 web:
   image:
-    tag: pending-first-ci-run
+    tag: sha-5893470
 identity-service:
   image:
-    tag: pending-first-ci-run
+    tag: sha-5893470
 assessment-service:
   image:
-    tag: pending-first-ci-run
+    tag: sha-5893470
 evaluation-service:
   image:
-    tag: pending-first-ci-run
+    tag: sha-5893470
 evaluation-worker:
   image:
-    tag: pending-first-ci-run
+    tag: sha-5893470
