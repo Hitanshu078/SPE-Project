@@ -1,0 +1,13 @@
+# Set by the root Application (deploy/argocd/root-app.yaml).
+repoURL: https://github.com/Hitanshu078/SPE-Project.git
+targetRevision: main
+# Directory under deploy/envs/ with this cluster's values.
+env: local
+
+# Third-party charts, pinned to exact versions (bump deliberately, in a PR).
+traefik:
+  chartVersion: 43.2.0
+  # Web entrypoint exposed on the Minikube node: http://<minikube ip>:30080
+  nodePort: 30080
+keda:
+  chartVersion: 2.21.1

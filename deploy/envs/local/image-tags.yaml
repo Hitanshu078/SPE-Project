@@ -1,0 +1,19 @@
+# Written by CI only (the `promote` job in .github/workflows/ci.yml): the image each workload
+# runs in the local cluster. Every change is a `deploy(local): ...` commit, so `git log` of this
+# file is the deployment history, and reverting one of those commits is a rollback
+# (.github/workflows/rollback.yml). Do not edit by hand.
+web:
+  image:
+    tag: pending-first-ci-run
+identity-service:
+  image:
+    tag: pending-first-ci-run
+assessment-service:
+  image:
+    tag: pending-first-ci-run
+evaluation-service:
+  image:
+    tag: pending-first-ci-run
+evaluation-worker:
+  image:
+    tag: pending-first-ci-run

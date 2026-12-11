@@ -19,8 +19,12 @@ capstone project.
 >
 > The **React web app** covers sign-in, profile, user administration, the question bank, the
 > paper builder, moderation, and AI evaluation (batches, uploads, live progress, side-by-side
-> review of each sheet with editable marks, approval). Still to come: the Academic and Results
-> services, and the container, Kubernetes, CI/CD and observability stack.
+> review of each sheet with editable marks, approval).
+>
+> **CI/CD and Kubernetes:** GitHub Actions tests, scans, builds, signs and publishes what changed;
+> Argo CD deploys it to a local Minikube cluster from Git (Helm charts, KEDA, Traefik). See
+> [CI/CD and deployment](docs/ci-cd.md). Still to come: the Academic and Results services and the
+> observability stack.
 
 - [Technology stack](#technology-stack)
 - [Repository layout](#repository-layout)
@@ -32,6 +36,7 @@ capstone project.
 - [Creating the first administrator](#creating-the-first-administrator-development-only)
 - [API summary](#api-summary)
 - [Try it with curl](#try-it-with-curl)
+- [CI/CD and Kubernetes](#cicd-and-kubernetes)
 - [Documentation](#documentation)
 
 ## Technology stack
@@ -81,7 +86,13 @@ web/                    React single-page app (Vite, TypeScript); calls the API 
   src/components/ui/    design kit: Button, TextField, Card, Badge, Banner, Spinner
   src/styles/           design tokens and component styles
 scripts/                repo tooling: check-engines (Node version compatibility of dependencies),
-                        burst.mjs (mock answer-sheet load generator for the autoscaling demo)
+                        burst.mjs (mock answer-sheet load generator for the autoscaling demo),
+                        bootstrap.sh (local Kubernetes cluster + Argo CD)
+.github/workflows/      CI/CD: ci.yml (gates, build, publish, promote), release.yml, rollback.yml
+deploy/
+  charts/               Helm: generic microservice chart, yoursarthi umbrella, platform (data services)
+  envs/local/           values for the Minikube cluster; image-tags.yaml is written by CI only
+  argocd/               Argo CD settings and the app of apps (GitOps)
 docs/
   architecture/         identity-service.md and web-app.md: design, flows, security, operations
   api/                  identity-api.md: endpoint reference and client guide
@@ -262,6 +273,32 @@ services, the same routing the Kubernetes ingress will do. More workers:
 administrator, run `bootstrap:admin` from the host as described below, with `DATABASE_URL`
 pointing at `localhost:5433`. Use only letters and digits in the database passwords in `.env`,
 because they're inserted into connection URLs unencoded.
+
+## Demo data (seed script)
+
+With the containers running (`docker compose --profile apps up -d`), one command fills the app
+with everything a demo needs:
+
+```bash
+npm run seed:demo            # optional: DEMO_PASSWORD='...' (default "yoursarthi-demo")
+```
+
+- **Accounts** (all with the demo password): `admin@yoursarthi.test` (ADMIN),
+  `priya.sharma@yoursarthi.test` and `arjun.mehta@yoursarthi.test` (FACULTY), and four students
+  (`ananya.rao`, `rohan.gupta`, `kavya.nair`, `vikram.singh` `@yoursarthi.test`). No API sets
+  roles, so these are written to the Identity database like `bootstrap:admin` does (development
+  only).
+- **Question bank** for CS816 with COs, Bloom levels, difficulty, model answers and rubrics.
+- **Papers in every moderation state**: an approved mid-semester paper; an end-semester paper
+  waiting for Arjun's review; a quiz waiting for Priya's review; a quiz with changes requested;
+  a draft.
+- **AI evaluation**: "Mid-Sem – Section A" graded by the AI, with five sheets approved, one
+  faculty override and one illegible sheet in NEEDS_REVIEW; "Mid-Sem – Section B" uploaded but
+  not started, so the demo can press **Start** and watch RabbitMQ and the live progress.
+
+It is safe to rerun (only missing steps are done). `--no-grade` skips grading Section A,
+`--base-url` points it at another deployment, and `--help` lists the options. To start from
+scratch, run `docker compose --profile apps down -v`, bring the stack up again and reseed.
 
 ## Load testing with mock answer sheets (burst script)
 
@@ -450,6 +487,22 @@ curl -s -b cookies.txt -c cookies.txt -X POST $API/auth/refresh -H "$JSON" -d '{
 curl -s -b cookies.txt -X POST $API/auth/logout -H "$JSON" -d '{}'                   # end session
 ```
 
+## CI/CD and Kubernetes
+
+Every pull request runs the full gate: formatting, lint, typecheck, unit and integration tests,
+SonarCloud, Trivy scans of the dependencies, each image and the Kubernetes manifests, plus Helm
+lint and schema validation. A merge to `main` also pushes the changed images to GHCR (signed with
+Cosign, with an SBOM) and commits their tags to `deploy/envs/local/image-tags.yaml`. Argo CD,
+running in the cluster, applies that commit, so the change goes live with no manual step.
+
+```bash
+cp .env.compose.example .env      # once
+scripts/bootstrap.sh              # Minikube + Secrets + Argo CD; the rest comes from Git
+```
+
+Setup, the one-time GitHub settings, rollback, releases and troubleshooting:
+[docs/ci-cd.md](docs/ci-cd.md).
+
 ## Documentation
 
 - [Identity Service architecture](docs/architecture/identity-service.md): components, login /
@@ -467,4 +520,6 @@ curl -s -b cookies.txt -X POST $API/auth/logout -H "$JSON" -d '{}'              
 - [Architecture decision records](docs/decisions/README.md): RS256, refresh-token rotation,
   database per service, authentication/authorization middleware, browser session handling,
   transactional outbox, LLM provider and output validation, four-eyes moderation.
+- [CI/CD and deployment](docs/ci-cd.md): pipeline stages and gates, GitHub setup, the local
+  cluster, deploy / rollback / release, measured numbers.
 - `docs/BLUEPRINT.md`: the overall project plan for all phases.

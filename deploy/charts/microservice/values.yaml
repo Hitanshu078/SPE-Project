@@ -1,0 +1,130 @@
+# Defaults for one workload. The umbrella chart (deploy/charts/yoursarthi) overrides these per
+# alias, and deploy/envs/<env>/ overrides them per environment.
+
+# Off for aliases an environment does not run.
+enabled: true
+
+image:
+  repository: ''
+  # Always an immutable sha-<commit> tag written by CI (deploy/envs/<env>/image-tags.yaml).
+  tag: ''
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Ignored when hpa.enabled or keda.enabled: the autoscaler owns the replica count.
+replicaCount: 1
+
+# Container command; empty uses the image's CMD.
+command: []
+
+containerPort: 8080
+# Port the probes (and the Prometheus scrape) use. Defaults to containerPort. The evaluation
+# worker serves health on its own port and has no Service.
+healthPort: null
+
+# Plain environment variables.
+env: {}
+# Whole ConfigMaps / Secrets loaded as environment variables (envFrom).
+envFromConfigMaps: []
+envFromSecrets: []
+# Secrets that may be missing (for example the Gemini key when the mock provider is used).
+envFromOptionalSecrets: []
+
+# Secrets mounted as files: [{ name, secretName, mountPath }].
+secretMounts: []
+
+# Runs `node dist/db/migrate-cli.js up` (same image, same environment) before the container
+# starts. Migrations take a PostgreSQL advisory lock, so replicas starting together are safe.
+migrations:
+  enabled: false
+  command: ['node', 'dist/db/migrate-cli.js', 'up']
+
+probes:
+  enabled: true
+  livenessPath: /health/live
+  readinessPath: /health/ready
+  # Generous, so a slow first boot (migrations, cold image pull) is not killed by liveness.
+  startup:
+    periodSeconds: 3
+    failureThreshold: 40
+  liveness:
+    periodSeconds: 15
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# Memory limit only. A CPU limit causes CFS throttling and latency spikes; CPU requests still
+# drive scheduling and HPA percentages.
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    memory: 256Mi
+
+# Size of the writable /tmp (the root filesystem is read-only).
+tmpSizeLimit: 256Mi
+
+terminationGracePeriodSeconds: 30
+
+# A broken image never takes traffic: new pods must be Ready before an old one is removed, and
+# the Deployment is marked failed (Argo CD: Degraded) if the rollout stalls.
+strategy:
+  maxSurge: 1
+  maxUnavailable: 0
+progressDeadlineSeconds: 180
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+service:
+  enabled: true
+  type: ClusterIP
+  # Defaults to containerPort, so the in-cluster URL uses the same port as Docker Compose.
+  port: null
+
+hpa:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  cpuUtilization: 70
+
+# Event-driven autoscaling on RabbitMQ queue depth (needs KEDA in the cluster).
+keda:
+  enabled: false
+  minReplicas: 0
+  maxReplicas: 8
+  queueName: ''
+  # Target ready messages per replica.
+  queueLength: '5'
+  pollingInterval: 5
+  cooldownPeriod: 60
+  # A TriggerAuthentication in the same namespace that provides the AMQP `host`.
+  triggerAuthentication: rabbitmq-trigger-auth
+
+# Prometheus Operator scrape config (needs the monitoring stack's CRDs).
+serviceMonitor:
+  enabled: false
+  path: /metrics
+  interval: 15s
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

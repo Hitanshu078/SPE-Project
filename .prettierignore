@@ -5,3 +5,7 @@ package-lock.json
 *.docx
 with.java
 docs/BLUEPRINT.md
+
+# Helm templates are Go templates, not YAML
+deploy/charts/*/templates/
+deploy/argocd/apps/templates/

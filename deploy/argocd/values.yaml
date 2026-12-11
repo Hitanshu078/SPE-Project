@@ -1,0 +1,64 @@
+# Values for the Argo CD Helm chart (argo/argo-cd), installed by scripts/bootstrap.sh. Sized for
+# a laptop: one replica of everything, no Dex (local admin login only).
+
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+configs:
+  params:
+    # TLS is terminated nowhere on the local cluster; the UI is plain HTTP on a NodePort.
+    server.insecure: true
+  cm:
+    # GitHub webhooks cannot reach a laptop, so Argo CD polls. 60s instead of the default 180s
+    # keeps merge-to-running-pod short. Press "Refresh" in the UI to sync immediately.
+    timeout.reconciliation: 60s
+    # Argo CD 3.x adds up to 60s of random delay per app to spread load; with a handful of
+    # apps that only slows deployments down.
+    timeout.reconciliation.jitter: 0s
+    # Argo CD does not assess the health of Application resources by default, so sync waves
+    # between the child apps of the root app would not wait for each other. This restores it:
+    # yoursarthi (wave 0) waits until traefik, keda and platform are Healthy.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+
+server:
+  service:
+    type: NodePort
+    nodePortHttp: 30081
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+
+applicationSet:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+redis:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }

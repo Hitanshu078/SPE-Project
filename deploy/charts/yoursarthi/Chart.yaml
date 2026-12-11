@@ -1,0 +1,29 @@
+apiVersion: v2
+name: yoursarthi
+description: >-
+  The YourSarthi application: every workload is an instance of the generic microservice chart
+  (one alias each), plus the shared configuration, the ingress and a post-deploy smoke test.
+type: application
+version: 0.1.0
+appVersion: '0.1.0'
+dependencies:
+  - name: microservice
+    alias: web
+    version: 0.1.0
+    repository: file://../microservice
+  - name: microservice
+    alias: identity-service
+    version: 0.1.0
+    repository: file://../microservice
+  - name: microservice
+    alias: assessment-service
+    version: 0.1.0
+    repository: file://../microservice
+  - name: microservice
+    alias: evaluation-service
+    version: 0.1.0
+    repository: file://../microservice
+  - name: microservice
+    alias: evaluation-worker
+    version: 0.1.0
+    repository: file://../microservice

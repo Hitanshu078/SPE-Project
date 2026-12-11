@@ -1,0 +1,76 @@
+# Reusable: the Kubernetes side of a change. Called by ci.yml when deploy/ changes.
+#
+#   helm lint --strict     every chart, with the values of every environment
+#   helm template          render exactly what Argo CD will apply
+#   kubeconform            validate the rendered objects against the Kubernetes and CRD schemas
+#   trivy config           misconfiguration scan (root containers, privilege escalation...)
+name: chart
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  KUBERNETES_VERSION: '1.34.0'
+  KUBECONFORM_VERSION: v0.8.0
+
+jobs:
+  validate:
+    name: lint, render, validate, scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Install kubeconform
+        run: |
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C /usr/local/bin kubeconform
+          kubeconform -v
+
+      - name: Helm lint
+        run: |
+          helm dependency build deploy/charts/yoursarthi
+          # The generic chart refuses to render without an image, so lint it with a sample one.
+          helm lint --strict deploy/charts/microservice --set image.repository=example/app,image.tag=sha-0000000
+          helm lint --strict deploy/argocd/apps
+          for env in deploy/envs/*/; do
+            echo "── environment: $env"
+            helm lint --strict deploy/charts/platform -f "$env/platform-values.yaml"
+            helm lint --strict deploy/charts/yoursarthi -f "$env/values.yaml" -f "$env/image-tags.yaml"
+          done
+
+      - name: Render
+        run: |
+          mkdir -p rendered
+          helm template apps deploy/argocd/apps > rendered/argocd-apps.yaml
+          cp deploy/argocd/root-app.yaml rendered/argocd-root-app.yaml
+          for env in deploy/envs/*/; do
+            name=$(basename "$env")
+            helm template platform deploy/charts/platform -n data \
+              -f "$env/platform-values.yaml" > "rendered/$name-platform.yaml"
+            helm template yoursarthi deploy/charts/yoursarthi -n yoursarthi \
+              -f "$env/values.yaml" -f "$env/image-tags.yaml" > "rendered/$name-yoursarthi.yaml"
+          done
+          grep -h '^kind:' rendered/*.yaml | sort | uniq -c
+
+      - name: Validate against Kubernetes and CRD schemas
+        run: |
+          kubeconform -strict -summary -output pretty \
+            -kubernetes-version "$KUBERNETES_VERSION" \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            rendered/
+
+      - name: Gate - misconfigurations (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: rendered
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          trivyignores: .trivyignore

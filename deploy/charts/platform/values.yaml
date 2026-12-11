@@ -1,0 +1,33 @@
+# Data services. Credentials are never in Git: scripts/bootstrap.sh creates these Secrets in the
+# release namespace from the git-ignored .env:
+#   postgres-credentials      POSTGRES_PASSWORD, IDENTITY_DB_PASSWORD, ASSESSMENT_DB_PASSWORD,
+#                             EVALUATION_DB_PASSWORD
+#   rabbitmq-credentials      RABBITMQ_DEFAULT_USER, RABBITMQ_DEFAULT_PASS
+#   object-store-credentials  MINIO_ROOT_USER, MINIO_ROOT_PASSWORD
+
+# Empty: the cluster's default StorageClass (minikube: standard).
+storageClassName: ''
+
+postgres:
+  # The pgvector build of PostgreSQL 16, as in docker-compose.yml.
+  image: pgvector/pgvector:pg16
+  storage: 2Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+rabbitmq:
+  # Management image: the UI and the HTTP API, plus the rabbitmq_prometheus plugin.
+  image: rabbitmq:4.1-management-alpine
+  storage: 1Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+objectStore:
+  # Chainguard's MinIO build, pinned by digest (see docker-compose.yml for why).
+  image: chainguard/minio@sha256:b76ffa2ab2e8ce1e2616995370c6c512c8acca40643f3c4240be6b1a67ae504c
+  storage: 2Gi
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }

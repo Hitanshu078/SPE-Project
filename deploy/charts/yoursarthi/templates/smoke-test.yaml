@@ -1,0 +1,111 @@
+{{- if .Values.smokeTest.enabled }}
+{{- $identity := index .Values "identity-service" }}
+# Post-deploy smoke test. Argo CD runs Helm post-install/post-upgrade hooks as PostSync hooks,
+# so this runs after every sync once all workloads are healthy; `helm install` runs it too.
+# A failing check fails the Job, which marks the Argo CD sync as Failed.
+#
+# It reuses the identity-service image (Node 22 with fetch), so it needs no extra image.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smoke-test
+  labels:
+    {{- include "yoursarthi.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: smoke-test
+        {{- include "yoursarthi.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with $identity.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: smoke-test
+          image: {{ printf "%s:%s" $identity.image.repository $identity.image.tag }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 10m, memory: 48Mi }
+            limits: { memory: 128Mi }
+          env:
+            - name: IDENTITY_URL
+              value: {{ include "yoursarthi.serviceUrl" (list . "identity-service") | quote }}
+            - name: ASSESSMENT_URL
+              value: {{ include "yoursarthi.serviceUrl" (list . "assessment-service") | quote }}
+            - name: EVALUATION_URL
+              value: {{ include "yoursarthi.serviceUrl" (list . "evaluation-service") | quote }}
+            - name: WEB_URL
+              value: {{ include "yoursarthi.serviceUrl" (list . "web") | quote }}
+            - name: INGRESS_URL
+              value: {{ .Values.ingress.enabled | ternary .Values.smokeTest.ingressUrl "" | quote }}
+          command:
+            - node
+            - --input-type=module
+            - -e
+            - |
+              const env = process.env;
+              const checks = [
+                // Every service is up and its dependencies (database, broker) are reachable.
+                ['identity ready', `${env.IDENTITY_URL}/health/ready`, 200],
+                ['assessment ready', `${env.ASSESSMENT_URL}/health/ready`, 200],
+                ['evaluation ready', `${env.EVALUATION_URL}/health/ready`, 200],
+                ['web up', `${env.WEB_URL}/healthz`, 200],
+                // Token verification works: the JWKS the other services trust is published.
+                ['identity JWKS', `${env.IDENTITY_URL}/.well-known/jwks.json`, 200, (b) => JSON.parse(b).keys?.length > 0],
+              ];
+              if (env.INGRESS_URL) {
+                // The ingress routes each path to the right service, and the APIs reject
+                // anonymous requests (401 comes from the auth middleware of the service the
+                // path belongs to; a wrong route would give 404).
+                checks.push(
+                  ['ingress /', `${env.INGRESS_URL}/`, 200, (b) => b.includes('<div id="root">')],
+                  ['ingress identity', `${env.INGRESS_URL}/api/v1/users/me`, 401],
+                  ['ingress assessment', `${env.INGRESS_URL}/api/v1/assessment/questions`, 401],
+                  ['ingress evaluation', `${env.INGRESS_URL}/api/v1/evaluations/batches`, 401],
+                );
+              }
+
+              let failed = 0;
+              for (const [name, url, expected, bodyCheck] of checks) {
+                let result;
+                for (let attempt = 1; attempt <= 10; attempt++) {
+                  try {
+                    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+                    const body = await res.text();
+                    const ok = res.status === expected && (!bodyCheck || bodyCheck(body));
+                    result = { ok, detail: `HTTP ${res.status}` };
+                  } catch (error) {
+                    result = { ok: false, detail: String(error?.cause?.code ?? error) };
+                  }
+                  if (result.ok) break;
+                  await new Promise((r) => setTimeout(r, 3000));
+                }
+                console.log(`${result.ok ? 'PASS' : 'FAIL'}  ${name.padEnd(20)} ${url} -> ${result.detail} (expected ${expected})`);
+                if (!result.ok) failed++;
+              }
+              console.log(failed ? `${failed} smoke check(s) failed` : 'All smoke checks passed');
+              process.exit(failed ? 1 : 0);
+{{- end }}

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: yoursarthi-apps
+description: >-
+  App of apps: one Argo CD Application per cluster component (ingress controller, KEDA, data
+  services, the application). Rendered by the yoursarthi-root Application.
+type: application
+version: 0.1.0

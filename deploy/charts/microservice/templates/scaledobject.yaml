@@ -1,0 +1,29 @@
+{{- if and .Values.enabled .Values.keda.enabled }}
+{{- if not .Values.keda.queueName }}
+{{- fail (printf "%s: keda.queueName is required" (include "microservice.name" .)) }}
+{{- end }}
+# KEDA scales the Deployment on the RabbitMQ queue depth: 0 replicas while the queue is empty,
+# then one replica per keda.queueLength ready messages, up to keda.maxReplicas.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "microservice.name" . }}
+  labels:
+    {{- include "microservice.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "microservice.name" . }}
+  minReplicaCount: {{ .Values.keda.minReplicas }}
+  maxReplicaCount: {{ .Values.keda.maxReplicas }}
+  pollingInterval: {{ .Values.keda.pollingInterval }}
+  cooldownPeriod: {{ .Values.keda.cooldownPeriod }}
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: {{ .Values.keda.queueName | quote }}
+        mode: QueueLength
+        value: {{ .Values.keda.queueLength | quote }}
+      authenticationRef:
+        name: {{ .Values.keda.triggerAuthentication }}
+{{- end }}

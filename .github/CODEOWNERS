@@ -1,0 +1,12 @@
+# Code owners are requested for review automatically. With "Require review from Code Owners"
+# in the branch ruleset, every PR to main needs an approval from one of them.
+#
+# TODO: add the second team member's GitHub username next to each line (for example
+# `* @Hitanshu078 @<teammate>`), so each member reviews the other's work.
+
+*                       @Hitanshu078
+
+# The pipeline and the cluster definition
+/.github/               @Hitanshu078
+/deploy/                @Hitanshu078
+/scripts/bootstrap.sh   @Hitanshu078

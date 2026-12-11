@@ -1,0 +1,30 @@
+# The only manifest applied by hand (scripts/bootstrap.sh does it). Everything else in the cluster
+# comes from Git through this app of apps: deploy/argocd/apps renders one Argo CD Application per
+# component, and each of those syncs its own chart.
+#
+# bootstrap.sh replaces repoURL / targetRevision when REPO_URL / REVISION are set, for example to
+# try a branch before it is merged.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: yoursarthi-root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Hitanshu078/SPE-Project.git
+    targetRevision: main
+    path: deploy/argocd/apps
+    helm:
+      valuesObject:
+        repoURL: https://github.com/Hitanshu078/SPE-Project.git
+        targetRevision: main
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

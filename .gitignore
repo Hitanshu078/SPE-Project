@@ -23,3 +23,7 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Helm: dependencies are vendored at render time (helm dependency build / Argo CD)
+deploy/charts/*/charts/
+deploy/charts/*/Chart.lock

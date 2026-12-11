@@ -1,0 +1,8 @@
+# The local Minikube environment: data services. Layered over deploy/charts/platform/values.yaml.
+# The defaults already fit a laptop; override sizes here if disk or memory is tight.
+postgres:
+  storage: 2Gi
+rabbitmq:
+  storage: 1Gi
+objectStore:
+  storage: 2Gi

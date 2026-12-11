@@ -1,0 +1,40 @@
+{{- if .Values.ingress.enabled }}
+# One Ingress for the whole app, with the same routes as web/vite.config.ts (development) and
+# infra/docker/web/dev-proxy.conf (Docker Compose). Traefik gives longer prefixes priority, so
+# the specific services win over the /api catch-all. Traefik has no default body-size limit,
+# so answer-sheet uploads need no annotation; the service enforces its own limits.
+{{- $routes := list
+  (dict "path" "/api/v1/assessment" "service" "assessment-service")
+  (dict "path" "/api/v1/evaluations" "service" "evaluation-service")
+  (dict "path" "/socket.io" "service" "evaluation-service")
+  (dict "path" "/api" "service" "identity-service")
+  (dict "path" "/" "service" "web") }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: yoursarthi
+  labels:
+    {{- include "yoursarthi.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - {{- with .Values.ingress.host }}
+      host: {{ . | quote }}
+      {{- end }}
+      http:
+        paths:
+          {{- range $routes }}
+          {{- $svc := index $.Values .service }}
+          - path: {{ .path }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .service }}
+                port:
+                  number: {{ (($svc.service).port) | default $svc.containerPort }}
+          {{- end }}
+{{- end }}
