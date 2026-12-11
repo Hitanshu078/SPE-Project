@@ -7,13 +7,13 @@ web:
     tag: sha-5893470
 identity-service:
   image:
-    tag: sha-5893470
+    tag: sha-a3f728c
 assessment-service:
   image:
     tag: sha-5893470
 evaluation-service:
   image:
-    tag: sha-5893470
+    tag: sha-a3f728c
 evaluation-worker:
   image:
-    tag: sha-5893470
+    tag: sha-a3f728c
