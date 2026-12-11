@@ -32,6 +32,7 @@ ARGOCD_CHART_VERSION=10.20.9
 
 APP_NS=yoursarthi
 DATA_NS=data
+MONITORING_NS=monitoring
 ARGOCD_NS=argocd
 
 step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
@@ -82,6 +83,7 @@ RABBITMQ_USER=$(env_or RABBITMQ_USER yoursarthi)
 RABBITMQ_PASSWORD=$(env_or RABBITMQ_PASSWORD rabbit-dev-only)
 S3_ACCESS_KEY_ID=$(env_or S3_ACCESS_KEY_ID yoursarthi)
 S3_SECRET_ACCESS_KEY=$(env_or S3_SECRET_ACCESS_KEY minio-dev-only-secret)
+GRAFANA_ADMIN_PASSWORD=$(env_or GRAFANA_ADMIN_PASSWORD grafana-dev-only)
 GEMINI_API_KEY=$(env_or GEMINI_API_KEY '')
 GHCR_USERNAME=$(env_or GHCR_USERNAME '')
 GHCR_TOKEN=$(env_or GHCR_TOKEN '')
@@ -92,7 +94,7 @@ GIT_REPO_TOKEN=$(env_or GIT_REPO_TOKEN '')
 # Percent-encode a value for use inside a URL (passwords may contain @, #, /...).
 urlencode() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
 
-for ns in "$APP_NS" "$DATA_NS" "$ARGOCD_NS"; do
+for ns in "$APP_NS" "$DATA_NS" "$ARGOCD_NS" "$MONITORING_NS"; do
   kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 done
 
@@ -117,6 +119,11 @@ apply_secret "$DATA_NS" rabbitmq-credentials \
 apply_secret "$DATA_NS" object-store-credentials \
   --from-literal=MINIO_ROOT_USER="$S3_ACCESS_KEY_ID" \
   --from-literal=MINIO_ROOT_PASSWORD="$S3_SECRET_ACCESS_KEY"
+
+# Grafana reads this only when its pod starts.
+apply_secret "$MONITORING_NS" grafana-admin \
+  --from-literal=admin-user=admin \
+  --from-literal=admin-password="$GRAFANA_ADMIN_PASSWORD"
 
 # Application: each service gets only its own database credentials.
 PG_HOST="postgres.$DATA_NS.svc.cluster.local:5432"
@@ -187,7 +194,7 @@ step "Root application ($REPO_URL @ $REVISION)"
 sed -e "s#https://github.com/Hitanshu078/SPE-Project.git#$REPO_URL#g" \
     -e "s#targetRevision: main#targetRevision: $REVISION#g" \
     deploy/argocd/root-app.yaml | kubectl apply -f - >/dev/null
-info "applied; Argo CD now deploys traefik, keda, platform and yoursarthi from Git"
+info "applied; Argo CD now deploys traefik, keda, monitoring, platform and yoursarthi from Git"
 
 # ── 5. Access ─────────────────────────────────────────────────────────────────────────────────
 IP=$(minikube ip)
@@ -197,6 +204,8 @@ step "Done"
 cat <<EOF
     Argo CD      http://$IP:30081   (admin / ${PASSWORD:-<changed; see argocd-initial-admin-secret>})
     YourSarthi   http://$IP:30080   (once the yoursarthi app is Healthy)
+    Grafana      http://$IP:30082   (admin / GRAFANA_ADMIN_PASSWORD from .env, default grafana-dev-only)
+    Prometheus   http://$IP:30090
 
     Optional, for http://yoursarthi.local:   echo "$IP yoursarthi.local" | sudo tee -a /etc/hosts
     Watch the rollout:                       kubectl get applications -n argocd -w

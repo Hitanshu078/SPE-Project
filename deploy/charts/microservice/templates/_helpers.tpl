@@ -52,6 +52,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- end -}}
 
 {{- define "microservice.env" -}}
+{{/* Reported by the build_info metric, so Grafana shows which version each pod runs. */ -}}
+- name: APP_VERSION
+  value: {{ .Values.image.tag | quote }}
 {{- range $name, $value := .Values.env }}
 - name: {{ $name }}
   value: {{ $value | toString | quote }}

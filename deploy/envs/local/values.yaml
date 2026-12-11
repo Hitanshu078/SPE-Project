@@ -21,6 +21,8 @@ web:
 
 identity-service:
   imagePullSecrets: [ghcr-pull]
+  serviceMonitor:
+    enabled: true
   hpa:
     enabled: true
     minReplicas: 2
@@ -28,6 +30,8 @@ identity-service:
 
 assessment-service:
   imagePullSecrets: [ghcr-pull]
+  serviceMonitor:
+    enabled: true
   hpa:
     enabled: true
     minReplicas: 1
@@ -36,9 +40,15 @@ assessment-service:
 # One API replica: Socket.io's long-polling fallback needs sticky sessions with more than one.
 evaluation-service:
   imagePullSecrets: [ghcr-pull]
+  serviceMonitor:
+    enabled: true
 
 evaluation-worker:
   imagePullSecrets: [ghcr-pull]
+  serviceMonitor:
+    enabled: true
+    # Workers live for minutes, so sample them often enough to see every job.
+    interval: 5s
   keda:
     enabled: true
     minReplicas: 0

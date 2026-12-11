@@ -23,8 +23,9 @@ capstone project.
 >
 > **CI/CD and Kubernetes:** GitHub Actions tests, scans, builds, signs and publishes what changed;
 > Argo CD deploys it to a local Minikube cluster from Git (Helm charts, KEDA, Traefik). See
-> [CI/CD and deployment](docs/ci-cd.md). Still to come: the Academic and Results services and the
-> observability stack.
+> [CI/CD and deployment](docs/ci-cd.md). Prometheus and Grafana
+> monitor it ([Monitoring](docs/ci-cd.md#monitoring)). Still to come: the Academic and Results
+> services.
 
 - [Technology stack](#technology-stack)
 - [Repository layout](#repository-layout)

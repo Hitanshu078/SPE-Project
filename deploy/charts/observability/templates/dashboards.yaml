@@ -1,0 +1,14 @@
+{{- range $path, $_ := .Files.Glob "files/dashboards/*.json" }}
+---
+# Grafana's sidecar loads every ConfigMap with this label.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-{{ base $path | trimSuffix ".json" }}
+  labels:
+    grafana_dashboard: '1'
+    app.kubernetes.io/part-of: yoursarthi
+data:
+  {{ base $path }}: |-
+    {{- $.Files.Get $path | nindent 4 }}
+{{- end }}

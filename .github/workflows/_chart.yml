@@ -38,16 +38,24 @@ jobs:
           # The generic chart refuses to render without an image, so lint it with a sample one.
           helm lint --strict deploy/charts/microservice --set image.repository=example/app,image.tag=sha-0000000
           helm lint --strict deploy/argocd/apps
+          helm lint --strict deploy/charts/observability
           for env in deploy/envs/*/; do
             echo "── environment: $env"
             helm lint --strict deploy/charts/platform -f "$env/platform-values.yaml"
             helm lint --strict deploy/charts/yoursarthi -f "$env/values.yaml" -f "$env/image-tags.yaml"
           done
 
+      - name: Check the Prometheus alert rules
+        run: |
+          docker run --rm -v "$PWD/deploy/charts/observability/files:/rules:ro" \
+            --entrypoint promtool prom/prometheus:v3.17.0 check rules /rules/alerts.yaml
+
       - name: Render
         run: |
           mkdir -p rendered
           helm template apps deploy/argocd/apps > rendered/argocd-apps.yaml
+          helm template observability deploy/charts/observability -n monitoring \
+            > rendered/observability.yaml
           cp deploy/argocd/root-app.yaml rendered/argocd-root-app.yaml
           for env in deploy/envs/*/; do
             name=$(basename "$env")

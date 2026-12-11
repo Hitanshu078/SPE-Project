@@ -1,0 +1,9 @@
+# The rules live in a plain file so that promtool can check them.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoursarthi
+  labels:
+    app.kubernetes.io/part-of: yoursarthi
+spec:
+  {{- .Files.Get "files/alerts.yaml" | nindent 2 }}

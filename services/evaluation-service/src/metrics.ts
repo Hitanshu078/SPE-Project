@@ -27,7 +27,7 @@ export function createEvaluationMetrics(
   const base = createServiceMetrics(service);
   const registers = [base.registry];
 
-  return {
+  const metrics: EvaluationMetrics = {
     ...base,
     jobs: new Counter({
       name: 'evaluation_jobs_total',
@@ -79,4 +79,11 @@ export function createEvaluationMetrics(
       registers,
     }),
   };
+
+  // Start every outcome at 0. Workers are short-lived (KEDA), and Prometheus cannot see the first
+  // increment of a series that appears with the value 1.
+  for (const status of ['evaluated', 'needs_review', 'failed', 'retried', 'skipped']) {
+    metrics.jobs.inc({ status }, 0);
+  }
+  return metrics;
 }

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: observability
+description: >-
+  YourSarthi's monitoring as code: Grafana dashboards, Prometheus alert rules and the RabbitMQ
+  scrape config. Prometheus and Grafana themselves come from kube-prometheus-stack.
+type: application
+version: 0.1.0

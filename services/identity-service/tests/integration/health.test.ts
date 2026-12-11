@@ -64,3 +64,18 @@ describe('GET /health/ready', () => {
     expect(res.body).toMatchObject({ success: false, error: { code: 'SHUTTING_DOWN' } });
   });
 });
+
+describe('GET /metrics', () => {
+  it('serves RED metrics labelled by route pattern, without health checks', async () => {
+    const app = buildTestApp(pool);
+    await request(app).get('/health/live').expect(200);
+    await request(app).get('/api/v1/users/me').expect(401);
+
+    const res = await request(app).get('/metrics').expect(200);
+
+    expect(res.headers['content-type']).toMatch(/text\/plain/);
+    expect(res.text).toMatch(/http_requests_total\{[^}]*status="401"[^}]*\} 1/);
+    expect(res.text).toMatch(/build_info\{[^}]*service="identity-service"[^}]*\} 1/);
+    expect(res.text).not.toContain('/health/live');
+  });
+});
