@@ -1,0 +1,45 @@
+# The local Minikube environment (see deploy/README.md). Layered over
+# deploy/charts/yoursarthi/values.yaml; image tags come from image-tags.yaml next to this file.
+
+config:
+  # The web app and API share one origin behind the ingress: http://yoursarthi.local (an
+  # /etc/hosts entry for the Minikube IP) or http://localhost:8080 (kubectl port-forward).
+  CORS_ORIGIN: http://yoursarthi.local,http://localhost:8080
+  # The local cluster is plain HTTP, and browsers drop Secure cookies on non-localhost http://
+  # origins. The Identity Service logs a production warning about this; that is expected here.
+  REFRESH_COOKIE_SECURE: 'false'
+
+evaluation:
+  # mock grades deterministically with no API key. For real grading set LLM_PROVIDER=gemini here
+  # and GEMINI_API_KEY in .env, then re-run scripts/bootstrap.sh to update the gemini Secret.
+  LLM_PROVIDER: mock
+
+# Pull credentials for GHCR, created by scripts/bootstrap.sh when GHCR_TOKEN is set in .env.
+# Not needed when the packages are public; a missing Secret here is ignored by the kubelet.
+web:
+  imagePullSecrets: [ghcr-pull]
+
+identity-service:
+  imagePullSecrets: [ghcr-pull]
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 3
+
+assessment-service:
+  imagePullSecrets: [ghcr-pull]
+  hpa:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 3
+
+# One API replica: Socket.io's long-polling fallback needs sticky sessions with more than one.
+evaluation-service:
+  imagePullSecrets: [ghcr-pull]
+
+evaluation-worker:
+  imagePullSecrets: [ghcr-pull]
+  keda:
+    enabled: true
+    minReplicas: 0
+    maxReplicas: 8

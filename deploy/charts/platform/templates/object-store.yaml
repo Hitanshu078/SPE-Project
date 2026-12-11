@@ -1,0 +1,83 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: object-store
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/name: object-store
+spec:
+  selector:
+    app.kubernetes.io/name: object-store
+  ports:
+    - name: s3
+      port: 9000
+      targetPort: s3
+    - name: console
+      port: 9001
+      targetPort: console
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: object-store
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/name: object-store
+spec:
+  serviceName: object-store
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: object-store
+  template:
+    metadata:
+      labels:
+        {{- include "platform.labels" . | nindent 8 }}
+        app.kubernetes.io/name: object-store
+    spec:
+      automountServiceAccountToken: false
+      # Chainguard images run as the nonroot user (65532).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: object-store
+          image: {{ .Values.objectStore.image }}
+          args: [server, /data, --console-address, ':9001']
+          envFrom:
+            - secretRef:
+                name: object-store-credentials
+          ports:
+            - name: s3
+              containerPort: 9000
+            - name: console
+              containerPort: 9001
+          readinessProbe:
+            httpGet:
+              path: /minio/health/ready
+              port: s3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: s3
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          securityContext:
+            {{- include "platform.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.objectStore.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    {{- include "platform.pvc" (list . "data" .Values.objectStore.storage) | nindent 4 }}

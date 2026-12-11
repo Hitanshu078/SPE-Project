@@ -1,0 +1,284 @@
+# CI/CD for YourSarthi: test, scan, build and publish what changed, then deploy it by committing
+# the new image tags to deploy/envs/local/image-tags.yaml. Argo CD (in the cluster) notices that
+# commit and rolls the new images out. CI never holds cluster credentials.
+#
+#   pull request -> main   every gate below; nothing is published or deployed
+#   push to main           every gate, then push images to GHCR, SBOM + Cosign signature, promote
+#   manual run             same as a push; "build_all" rebuilds and redeploys every workload
+#
+# Branch protection should require only the `gate` job: it fails if any job before it failed.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    # Promote commits only touch deploy/envs/ and must not start another run.
+    paths-ignore:
+      - 'deploy/envs/**'
+      - 'docs/**'
+      - '**/*.md'
+  workflow_dispatch:
+    inputs:
+      build_all:
+        description: Build, publish and deploy every workload, not only what changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Superseded PR runs are cancelled; runs on main always finish, so every merge gets deployed.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  # ── Which workloads does this change affect? ────────────────────────────────────────────────
+  changes:
+    name: detect changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      services: ${{ steps.select.outputs.services }}
+      chart: ${{ steps.filter.outputs.chart }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          # A change to shared code, the lockfile or the pipeline itself rebuilds every workload
+          # that depends on it.
+          filters: |
+            repo: &repo
+              - package.json
+              - package-lock.json
+              - tsconfig.base.json
+              - packages/contracts/**
+              - .github/workflows/ci.yml
+              - .github/workflows/_service.yml
+            backend: &backend
+              - *repo
+              - packages/common/**
+              - services/Dockerfile
+            identity-service:
+              - *backend
+              - services/identity-service/**
+            assessment-service:
+              - *backend
+              - services/assessment-service/**
+            evaluation-service:
+              - *backend
+              - services/evaluation-service/**
+            web:
+              - *repo
+              - web/**
+            chart:
+              - deploy/**
+              - .github/workflows/_chart.yml
+      - id: select
+        env:
+          CHANGED: ${{ steps.filter.outputs.changes }}
+          BUILD_ALL: ${{ inputs.build_all == true }}
+        run: |
+          all='["identity-service","assessment-service","evaluation-service","web"]'
+          if [ "$BUILD_ALL" = "true" ]; then
+            services="$all"
+          else
+            # Keep only workload names (the filter list also contains repo, backend, chart).
+            services=$(jq -c --argjson all "$all" '[.[] | select(. as $s | $all | index($s))]' <<<"$CHANGED")
+          fi
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+          echo "Workloads to build: $services" >> "$GITHUB_STEP_SUMMARY"
+
+  # ── Repository-wide quality checks (fast; always run) ───────────────────────────────────────
+  quality:
+    name: lint, format, typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Dependencies support our Node version
+        run: npm run check:engines
+      - name: Formatting (Prettier)
+        run: npm run format:check
+      - name: Lint (ESLint, type-aware)
+        run: npm run lint
+      - name: Typecheck (every workspace)
+        run: npm run typecheck
+      - name: Unit tests of the shared package
+        run: npm test -w @yoursarthi/common
+
+  # ── Dependency vulnerabilities and leaked secrets in the source tree ────────────────────────
+  security:
+    name: trivy (dependencies, secrets)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Report to the Security tab (all severities)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          format: sarif
+          output: trivy-fs.sarif
+          exit-code: '0'
+      - name: Upload SARIF
+        # Code scanning needs a public repository (or GitHub Advanced Security).
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+      - name: Gate - fail on fixable HIGH/CRITICAL vulnerabilities or any secret
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          # The database was downloaded by the first scan.
+          skip-setup-trivy: true
+
+  # ── Static analysis on SonarCloud (runs once SONAR_TOKEN is configured) ─────────────────────
+  sonar:
+    name: sonarcloud
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - if: env.SONAR_TOKEN == ''
+        run: echo "::notice::SONAR_TOKEN is not set; SonarCloud analysis skipped (see docs/ci-cd.md)."
+      - if: env.SONAR_TOKEN != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # blame information for new-code detection
+      - if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >-
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION || 'hitanshu078' }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'Hitanshu078_SPE-Project' }}
+            -Dsonar.qualitygate.wait=true
+
+  # ── Per workload: tests, image, image scan; on main also publish, SBOM, sign ────────────────
+  service:
+    name: ${{ matrix.service }}
+    needs: changes
+    if: needs.changes.outputs.services != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.changes.outputs.services) }}
+    uses: ./.github/workflows/_service.yml
+    with:
+      service: ${{ matrix.service }}
+      publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless Cosign signing with the workflow's OIDC identity
+
+  # ── Kubernetes manifests: Helm lint, schema validation, misconfiguration scan ───────────────
+  chart:
+    name: helm charts
+    needs: changes
+    if: needs.changes.outputs.chart == 'true'
+    uses: ./.github/workflows/_chart.yml
+
+  # ── The single required status check ────────────────────────────────────────────────────────
+  gate:
+    name: gate
+    if: always()
+    needs: [changes, quality, security, sonar, service, chart]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job succeeded or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS" >/dev/null
+
+  # ── Deploy: commit the new image tags; Argo CD syncs the cluster from Git ───────────────────
+  promote:
+    name: promote to local
+    needs: [changes, gate]
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.changes.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: promote-local
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          # A deploy key in the branch-protection bypass list, if main is protected. Without it,
+          # the workflow token is used (enough when main accepts pushes from Actions).
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+      - name: Bump image tags
+        env:
+          SERVICES: ${{ needs.changes.outputs.services }}
+        run: |
+          TAG="sha-${GITHUB_SHA::7}"
+          FILE=deploy/envs/local/image-tags.yaml
+          for svc in $(jq -r '.[]' <<<"$SERVICES"); do
+            yq -i ".\"$svc\".image.tag = \"$TAG\"" "$FILE"
+            # The worker runs the evaluation-service image.
+            if [ "$svc" = "evaluation-service" ]; then
+              yq -i ".\"evaluation-worker\".image.tag = \"$TAG\"" "$FILE"
+            fi
+          done
+          git diff --stat
+      - name: Commit and push
+        env:
+          SERVICES: ${{ needs.changes.outputs.services }}
+        run: |
+          if git diff --quiet; then
+            echo "Image tags already up to date."
+            exit 0
+          fi
+          TAG="sha-${GITHUB_SHA::7}"
+          git config user.name "yoursarthi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy(local): $TAG $(jq -r 'join(", ")' <<<"$SERVICES")" \
+            -m "Built from ${GITHUB_SHA} by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          # Another merge may have been promoted meanwhile; tags of other workloads don't conflict.
+          pushed=false
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then
+              pushed=true
+              break
+            fi
+            sleep $((attempt * 5))
+          done
+          if [ "$pushed" != "true" ]; then
+            echo "::error::Could not push the deploy commit to main (is main protected without a DEPLOY_KEY?)"
+            exit 1
+          fi
+          {
+            echo "### Deployed \`$TAG\` to local"
+            echo "Argo CD picks this up within its polling interval (60 s)."
+          } >> "$GITHUB_STEP_SUMMARY"

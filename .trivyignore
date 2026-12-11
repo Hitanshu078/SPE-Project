@@ -1,0 +1,7 @@
+# Findings Trivy reports that were reviewed and accepted. Each entry needs a reason; prefer fixing.
+
+# KSV-0109 "ConfigMap with secrets" on postgres-init (deploy/charts/platform): the init script
+# only names the *_DB_PASSWORD environment variables. The values come from the
+# postgres-credentials Secret, created out of band by scripts/bootstrap.sh; no ConfigMap holds a
+# credential.
+KSV-0109

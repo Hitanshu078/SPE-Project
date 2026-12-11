@@ -1,0 +1,68 @@
+# Release: tag a commit on main as vX.Y.Z to give the images running at that commit a
+# semantic-version tag. Nothing is rebuilt: the exact images that passed CI and are recorded in
+# deploy/envs/local/image-tags.yaml get a second tag, are signed under it, and their SBOMs are
+# attached to a GitHub Release with generated notes.
+#
+#   git tag v1.2.0 && git push origin v1.2.0
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the GitHub Release
+      packages: write # add the version tag in GHCR
+      id-token: write # keyless signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+
+      - name: Retag, sign and generate SBOMs
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          mkdir -p sboms
+          {
+            echo "### Images released as \`$VERSION\`"
+            echo "| Workload | Source tag | Digest |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # evaluation-worker runs the evaluation-service image, so it is not listed separately.
+          for svc in web identity-service assessment-service evaluation-service; do
+            tag=$(yq ".\"$svc\".image.tag" deploy/envs/local/image-tags.yaml)
+            case "$tag" in
+              sha-*) ;;
+              *) echo "::error::$svc has no CI-built image at this commit (tag: $tag)"; exit 1 ;;
+            esac
+            image="ghcr.io/${owner}/yoursarthi/${svc}"
+            # Registry-side copy of the manifest: same digest, new tag, no rebuild.
+            docker buildx imagetools create --tag "$image:$VERSION" "$image:$tag"
+            digest="$image@$(docker buildx imagetools inspect "$image:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)"
+            cosign sign --yes "$digest"
+            syft "$digest" -o "cyclonedx-json=sboms/$svc-$VERSION.cdx.json"
+            echo "| $svc | \`$tag\` | \`${digest#*@}\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ github.ref_name }}
+        run: gh release create "$VERSION" sboms/*.cdx.json --verify-tag --generate-notes --title "$VERSION"

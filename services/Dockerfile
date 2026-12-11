@@ -82,7 +82,13 @@ LABEL org.opencontainers.image.source="https://github.com/Hitanshu078/SPE-Projec
 
 # tini runs as PID 1: it forwards SIGTERM to Node (the services shut down gracefully on it)
 # and reaps zombie processes.
-RUN apk add --no-cache tini
+# The runtime only runs `node`, so the package managers bundled with the base image (npm, npx,
+# corepack, yarn) are removed: less to attack, and their own dependencies (tar, cross-spawn...)
+# no longer fail the CI image scan.
+RUN apk add --no-cache tini \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 ENV NODE_ENV=production \
     PORT=${PORT}

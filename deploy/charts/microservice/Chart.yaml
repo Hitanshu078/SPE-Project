@@ -1,0 +1,9 @@
+apiVersion: v2
+name: microservice
+description: >-
+  Generic chart for one YourSarthi workload (an API, the web app or a queue worker). The
+  yoursarthi umbrella chart instantiates it once per workload through dependency aliases, so every
+  service gets the same probes, security context and rollout strategy.
+type: application
+version: 0.1.0
+appVersion: '0.1.0'

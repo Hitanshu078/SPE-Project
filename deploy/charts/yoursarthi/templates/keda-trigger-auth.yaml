@@ -1,0 +1,14 @@
+{{- if and .Values.kedaTriggerAuthentication.enabled (index .Values "evaluation-worker" "keda" "enabled") }}
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ .Values.kedaTriggerAuthentication.name }}
+  labels:
+    {{- include "yoursarthi.labels" . | nindent 4 }}
+spec:
+  secretTargetRef:
+    # amqp://user:password@rabbitmq...:5672, the same URL the services use.
+    - parameter: host
+      name: rabbitmq
+      key: AMQP_URL
+{{- end }}

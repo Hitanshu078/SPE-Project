@@ -1,0 +1,88 @@
+# Rollback. In GitOps a deployment is a commit, so a rollback is a revert: this reverts the most
+# recent `deploy(local): ...` commit that has not been rolled back yet, and Argo CD syncs the
+# cluster back to the previous images within its polling interval. Running it again steps back
+# one more deployment. A specific deploy commit can be given instead.
+#
+# (`argocd app rollback` would not work here: Argo CD refuses it while auto-sync is enabled, and
+# the next sync would undo it anyway, because Git is the source of truth.)
+name: rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Deploy commit to revert (empty = the latest one not yet rolled back)
+        type: string
+        required: false
+      reason:
+        description: Why (recorded in the commit message)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  # Shares the lock with ci.yml's promote job, so a rollback and a deploy never interleave.
+  group: promote-local
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+
+      - name: Find the deployment to roll back
+        id: target
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          FILE=deploy/envs/local/image-tags.yaml
+          if [ -n "$COMMIT" ]; then
+            target=$(git rev-parse --verify "$COMMIT^{commit}")
+            git log -1 --format=%s "$target" | grep -q '^deploy(local):' \
+              || { echo "::error::$COMMIT is not a deploy(local) commit"; exit 1; }
+          else
+            target=""
+            for sha in $(git log --format=%H --grep='^deploy(local):' -- "$FILE"); do
+              if ! git log --format=%B | grep -q "This reverts commit $sha"; then
+                target=$sha
+                break
+              fi
+            done
+            [ -n "$target" ] || { echo "::error::No deployment left to roll back"; exit 1; }
+          fi
+          echo "sha=$target" >> "$GITHUB_OUTPUT"
+          echo "Rolling back $(git log -1 --format='%h %s' "$target")"
+
+      - name: Revert and push
+        env:
+          TARGET: ${{ steps.target.outputs.sha }}
+          REASON: ${{ inputs.reason }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          git config user.name "yoursarthi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          subject=$(git log -1 --format=%s "$TARGET")
+          git revert --no-commit "$TARGET"
+          # Deliberately not "deploy(local):", so the next rollback skips this commit and steps
+          # back one more deployment.
+          git commit -m "rollback(local): revert ${TARGET::7} (${subject#deploy(local): })" \
+            -m "Reason: $REASON" -m "Requested by @$ACTOR." -m "This reverts commit $TARGET."
+          git push origin HEAD:main
+          {
+            echo "### Rolled back \`${TARGET::7}\`"
+            echo "$subject"
+            echo
+            echo '```diff'
+            git show --format= HEAD -- deploy/envs/local/image-tags.yaml
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

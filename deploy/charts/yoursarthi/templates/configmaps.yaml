@@ -1,0 +1,27 @@
+{{- $platform := .Values.global.platformNamespace }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yoursarthi-config
+  labels:
+    {{- include "yoursarthi.labels" . | nindent 4 }}
+data:
+  {{- range $key, $value := .Values.config }}
+  {{ $key }}: {{ $value | toString | quote }}
+  {{- end }}
+  # Tokens are issued by the Identity Service and verified by the others against its JWKS.
+  JWT_ISSUER: {{ include "yoursarthi.serviceUrl" (list . "identity-service") | quote }}
+  IDENTITY_JWKS_URL: {{ printf "%s/.well-known/jwks.json" (include "yoursarthi.serviceUrl" (list . "identity-service")) | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: evaluation-config
+  labels:
+    {{- include "yoursarthi.labels" . | nindent 4 }}
+data:
+  {{- range $key, $value := .Values.evaluation }}
+  {{ $key }}: {{ $value | toString | quote }}
+  {{- end }}
+  ASSESSMENT_SERVICE_URL: {{ include "yoursarthi.serviceUrl" (list . "assessment-service") | quote }}
+  S3_ENDPOINT: {{ printf "http://object-store.%s.svc.cluster.local:9000" $platform | quote }}

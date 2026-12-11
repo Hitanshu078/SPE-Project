@@ -9,7 +9,7 @@
 # services; for Docker Compose, infra/docker/web/dev-proxy.conf is mounted to do the same.
 
 ARG NODE_IMAGE=node:22-alpine
-ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:stable-alpine
+ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:mainline-alpine
 
 # ── 1. build ────────────────────────────────────────────────────────────────────────────────
 FROM ${NODE_IMAGE} AS build
@@ -40,6 +40,11 @@ FROM ${NGINX_IMAGE} AS runtime
 LABEL org.opencontainers.image.source="https://github.com/Hitanshu078/SPE-Project" \
       org.opencontainers.image.title="yoursarthi-web" \
       org.opencontainers.image.description="YourSarthi web frontend"
+
+# The upstream nginx image is rebuilt less often than Alpine publishes security fixes, so apply
+# them here (the CI image scan fails on fixable HIGH/CRITICAL vulnerabilities).
+USER root
+RUN apk upgrade --no-cache
 
 COPY web/nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/web/dist /usr/share/nginx/html

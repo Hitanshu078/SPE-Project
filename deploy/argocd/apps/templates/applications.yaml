@@ -1,0 +1,153 @@
+{{- /*
+Sync waves order the components: operators and the ingress controller first (their CRDs and
+admission webhooks must exist), then the data services, then the application. The health check
+for Application resources in deploy/argocd/values.yaml makes each wave wait for the previous one
+to be Healthy.
+*/ -}}
+{{- define "apps.syncPolicy" -}}
+syncPolicy:
+  automated:
+    prune: true
+    selfHeal: true
+  syncOptions:
+    - CreateNamespace=true
+    - ServerSideApply=true
+  retry:
+    limit: 5
+    backoff:
+      duration: 10s
+      factor: 2
+      maxDuration: 3m
+{{- end -}}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: '-3'
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: {{ .Values.traefik.chartVersion | quote }}
+    helm:
+      valuesObject:
+        ingressClass:
+          enabled: true
+          isDefaultClass: true
+        providers:
+          kubernetesIngress:
+            enabled: true
+            # Write the node IP into each Ingress's status (the address the NodePort answers
+            # on). Argo CD reports an Ingress Healthy only once its status has an address;
+            # a NodePort Service has none to publish, so the app would never become Healthy.
+            publishedService:
+              enabled: false
+            reportNodeInternalIPs: true
+          kubernetesCRD:
+            enabled: true
+        # NodePort instead of LoadBalancer: reachable at the Minikube IP without `minikube tunnel`.
+        service:
+          spec:
+            type: NodePort
+        ports:
+          web:
+            nodePort: {{ .Values.traefik.nodePort }}
+          websecure:
+            expose:
+              default: false
+        # Prometheus metrics on :9100/metrics for the monitoring stack.
+        metrics:
+          prometheus:
+            entryPoint: metrics
+        resources:
+          requests: { cpu: 50m, memory: 64Mi }
+          limits: { memory: 192Mi }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  {{- include "apps.syncPolicy" . | nindent 2 }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keda
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: '-3'
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://kedacore.github.io/charts
+    chart: keda
+    targetRevision: {{ .Values.keda.chartVersion | quote }}
+    helm:
+      valuesObject:
+        resources:
+          operator:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          metricServer:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          webhooks:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: keda
+  {{- include "apps.syncPolicy" . | nindent 2 }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: deploy/charts/platform
+    helm:
+      valueFiles:
+        - ../../envs/{{ .Values.env }}/platform-values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: data
+  {{- include "apps.syncPolicy" . | nindent 2 }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: yoursarthi
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: '0'
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: deploy/charts/yoursarthi
+    helm:
+      valueFiles:
+        - ../../envs/{{ .Values.env }}/values.yaml
+        # The only file CI writes: a commit here is a deployment.
+        - ../../envs/{{ .Values.env }}/image-tags.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: yoursarthi
+  {{- include "apps.syncPolicy" . | nindent 2 }}
