@@ -4,16 +4,16 @@
 # (.github/workflows/rollback.yml). Do not edit by hand.
 web:
   image:
-    tag: sha-5893470
+    tag: sha-f7f732b
 identity-service:
   image:
-    tag: sha-a3f728c
+    tag: sha-f7f732b
 assessment-service:
   image:
-    tag: sha-5893470
+    tag: sha-f7f732b
 evaluation-service:
   image:
-    tag: sha-a3f728c
+    tag: sha-f7f732b
 evaluation-worker:
   image:
-    tag: sha-a3f728c
+    tag: sha-f7f732b
