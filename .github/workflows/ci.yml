@@ -222,7 +222,11 @@ jobs:
   promote:
     name: promote to local
     needs: [changes, gate]
+    # Without a status function, GitHub adds success(), which is false when any earlier job in the
+    # chain was skipped (e.g. `chart` on an app-only change), and the deploy would be skipped too.
+    # `gate` already fails if any job failed, so its result is the one to check.
     if: >-
+      !cancelled() && needs.gate.result == 'success' &&
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
       needs.changes.outputs.services != '[]'
     runs-on: ubuntu-latest
