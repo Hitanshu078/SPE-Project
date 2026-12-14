@@ -43,7 +43,7 @@ export function LoginPage() {
   }
 
   return (
-    <AuthLayout title="Welcome back" subtitle="Sign in to your YourSarthi account">
+    <AuthLayout title="Welcome back" subtitle="AI-assisted exam grading, reviewed by faculty">
       <form className="auth-form" onSubmit={(e) => void handleSubmit(e)}>
         {notice && !error && <Banner tone={notice.tone}>{notice.text}</Banner>}
         {error !== null && <Banner tone="error">{describeError(error)}</Banner>}
