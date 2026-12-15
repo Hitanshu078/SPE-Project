@@ -4,7 +4,7 @@
 # (.github/workflows/rollback.yml). Do not edit by hand.
 web:
   image:
-    tag: sha-f7f732b
+    tag: sha-94e1e70
 identity-service:
   image:
     tag: sha-f7f732b
