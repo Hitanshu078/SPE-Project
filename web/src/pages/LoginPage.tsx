@@ -43,7 +43,7 @@ export function LoginPage() {
   }
 
   return (
-    <AuthLayout title="Welcome back" subtitle="Faster exam grading with AI, approved by faculty">
+    <AuthLayout title="Welcome back" subtitle="Faster exam grading with AI, approved by staff">
       <form className="auth-form" onSubmit={(e) => void handleSubmit(e)}>
         {notice && !error && <Banner tone={notice.tone}>{notice.text}</Banner>}
         {error !== null && <Banner tone="error">{describeError(error)}</Banner>}
